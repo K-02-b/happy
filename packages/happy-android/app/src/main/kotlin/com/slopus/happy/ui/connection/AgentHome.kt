@@ -186,6 +186,8 @@ class AgentHomeActions(
     val notificationsAvailable: Boolean = false,
     /** Opens a team member's profile; null where there are none (any server but Happy Cloud's), and search finds no people. */
     val onOpenPerson: ((userId: String) -> Unit)? = null,
+    /** Null for a viewer. Only a task with its own archival grant offers this action. */
+    val onArchiveTask: (suspend (taskId: String) -> String?)? = null,
 )
 
 /** A Material icon button around one of the app's glyphs, at Material's 24. */
@@ -276,6 +278,8 @@ fun AgentHomeScreen(
     // The Surface whose Leave waits on the confirm, and a refused one's name and the agent's reason.
     var confirmingLeave by remember { mutableStateOf<AgentFeedRow.Surface?>(null) }
     var leaveRefused by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var confirmingArchive by remember { mutableStateOf<String?>(null) }
+    var archiveRefused by remember { mutableStateOf<String?>(null) }
     val closeSearch = {
         focus.clearFocus()
         searching = false
@@ -553,9 +557,37 @@ fun AgentHomeScreen(
             }
         }
         // Over the bar too: the whole screen blurs under a held row's preview.
-        if (preview != null) ChatPreviewOverlay(chatPreview, actions.onOpenConversation, preview)
+        if (preview != null) {
+            // A grant (or the task itself) may disappear while the preview is up.
+            val target = chatPreview.held?.row?.archivableTaskId?.takeIf { id ->
+                actions.onArchiveTask != null && feed.rows.any { it is AgentFeedRow.Conversation && it.archivableTaskId == id }
+            }
+            ChatPreviewOverlay(chatPreview, actions.onOpenConversation, target?.let { id ->
+                { chatPreview.close(); confirmingArchive = id }
+            }, preview)
+        }
     }
     val refusals = LocalResources.current
+    confirmingArchive?.let { id ->
+        val archive = actions.onArchiveTask
+        val task = feed.rows.filterIsInstance<AgentFeedRow.Conversation>().firstOrNull { it.archivableTaskId == id }
+        if (task == null || archive == null) {
+            LaunchedEffect(id) { confirmingArchive = null }
+        } else {
+            HappyAlert(Alert(
+                title = stringResource(R.string.task_archive),
+                message = task.title ?: untitled,
+                buttons = listOf(AlertButton(stringResource(R.string.common_cancel)),
+                    AlertButton(stringResource(R.string.session_archive_action), destructive = true) {
+                        scope.launch { archive(id)?.let { archiveRefused = refusals.refusalText(it) } }
+                    }),
+            ), onDismiss = { confirmingArchive = null })
+        }
+    }
+    archiveRefused?.let { reason ->
+        HappyAlert(Alert(title = stringResource(R.string.task_archive), message = reason.ifBlank { stringResource(R.string.surface_leave_no_answer) },
+            buttons = listOf(AlertButton(stringResource(R.string.common_ok)))), onDismiss = { archiveRefused = null })
+    }
     LeaveSurfaceDialogs(
         confirming = confirmingLeave,
         refused = leaveRefused,
@@ -966,6 +998,7 @@ private fun SignedInAgentHome(
             onOpenArtifact = onOpenArtifact,
             onOpenFeed = onOpenFeed,
             onLeaveSurface = { session.leaveSurface(it.id) },
+            onArchiveTask = if (canCompose) session::archiveTask else null,
             onSignIn = { graph.agentConnections.accounts.value.firstOrNull { it.id == id }?.server?.let(onSignIn) },
             onVoice = voice.takeIf { canCompose },
             onOpenVaultItem = onOpenVaultItem,

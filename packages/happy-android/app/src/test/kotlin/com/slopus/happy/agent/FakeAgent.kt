@@ -38,8 +38,9 @@ object Wire {
         if (thumbhash != null) put("avatar", buildJsonObject { put("kind", "image"); put("thumbhash", thumbhash) })
     }
 
-    fun task(id: String, name: String, agent: JsonObject, version: String = "01", archived: Boolean = false) = buildJsonObject {
+    fun task(id: String, name: String, agent: JsonObject, version: String = "01", archived: Boolean = false, canArchive: Boolean? = null) = buildJsonObject {
         put("id", id); put("name", name); put("version", version)
+        canArchive?.let { put("canArchive", it) }
         put("status", if (archived) "archived" else "active"); put("archivedAt", if (archived) 9L else null)
         put("agent", agent)
     }

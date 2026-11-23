@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,7 +26,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -217,7 +220,7 @@ fun Modifier.chatPreviewBackdrop(preview: ChatPreview, blur: Float): Modifier = 
  * inside: the conversation's newest messages, read only.
  */
 @Composable
-fun BoxScope.ChatPreviewOverlay(preview: ChatPreview, onOpen: (agentId: String) -> Unit, content: @Composable (AgentFeedRow.Conversation) -> Unit) {
+fun BoxScope.ChatPreviewOverlay(preview: ChatPreview, onOpen: (agentId: String) -> Unit, onArchive: (() -> Unit)?, content: @Composable (AgentFeedRow.Conversation) -> Unit) {
     val held = preview.held ?: return
     val density = LocalDensity.current
     val colors = HappyTheme.colors
@@ -271,7 +274,7 @@ fun BoxScope.ChatPreviewOverlay(preview: ChatPreview, onOpen: (agentId: String) 
     // The card grows from the row: its centre from the row's, its scale from nothing.
     val distance = card.center.y - held.source.center.y
     val title = held.row.title ?: stringResource(R.string.session_new_chat)
-    Box(
+    Column(
         Modifier
             .offset { IntOffset(card.left.toInt(), card.top.toInt()) }
             .size(with(density) { card.width.toDp() }, with(density) { card.height.toDp() })
@@ -287,18 +290,23 @@ fun BoxScope.ChatPreviewOverlay(preview: ChatPreview, onOpen: (agentId: String) 
             .background(colors.surface)
             .testTag(ChatPreviewTags.CARD),
     ) {
-        content(held.row)
-        // Read only: a tap anywhere on it opens the chat, as iOS's card does.
+        // The transcript opens the chat. Only an archivable task has a separate action at its foot.
         Box(
-            Modifier
-                .matchParentSize()
-                .semantics { contentDescription = title }
+            Modifier.fillMaxWidth().weight(1f),
+        ) {
+            content(held.row)
+            Box(Modifier.matchParentSize().semantics { contentDescription = title }
                 .clickable(interactionSource = null, indication = null, role = Role.Button) {
                     if (preview.opening || preview.closing) return@clickable
                     preview.opened()
                     onOpen(held.row.agentId)
-                },
-        )
+                })
+        }
+        if (onArchive != null) {
+            TextButton(onClick = onArchive, enabled = !closing && !opening, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.task_archive), color = MaterialTheme.colorScheme.error)
+            }
+        }
     }
 }
 

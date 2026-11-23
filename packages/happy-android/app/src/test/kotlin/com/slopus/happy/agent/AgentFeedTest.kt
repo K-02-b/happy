@@ -15,6 +15,22 @@ import org.junit.Test
 /** Home's rows from the catalog, and the journal merged into it. */
 class AgentFeedTest {
     @Test
+    fun archiveTargetsOnlyTheGrantedTaskRootNotItsAgentOrChildren() {
+        val snapshot = Wire.bootstrap(
+            tasks = listOf(
+                Wire.task("allowed", "Mine", Wire.agent("a1", subtasks = listOf(Wire.agent("child", parent = "a1", subtask = true))), canArchive = true),
+                Wire.task("denied", "Theirs", Wire.agent("a2"), canArchive = false),
+                Wire.task("missing", "Unknown", Wire.agent("a3")),
+            ),
+            memberships = listOf("allowed", "denied", "missing").map { Wire.membership(it, "1") },
+            bots = listOf(Wire.bot("b1", "Bot", Wire.agent("bot"))),
+            projects = listOf(Wire.project("p1", "Project", listOf(Wire.agent("project")))),
+        )
+        assertEquals(mapOf("a1" to "allowed", "child" to null, "a2" to null, "a3" to null, "bot" to null, "project" to null),
+            AgentFeed.derive(catalog(snapshot)).conversations.associate { it.agentId to it.archivableTaskId })
+    }
+
+    @Test
     fun lineCountsBelongToTheExactWorkspaceAndDisappearWhenCleanOrUnavailable() {
         val snapshot = Wire.bootstrap(
             tasks = listOf(Wire.task("task", "Task", Wire.agent("parent", workspaceId = "root", subtasks = listOf(

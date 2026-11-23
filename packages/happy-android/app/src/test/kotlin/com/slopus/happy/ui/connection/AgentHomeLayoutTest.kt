@@ -113,7 +113,7 @@ class AgentHomeLayoutTest {
             ),
             tasks = listOf(
                 Wire.task("t1", "Fix login redirect", Wire.agent("at1", status = "running_tools", updatedAt = NOW - 60_000)),
-                Wire.task("t2", "Write release notes", Wire.agent("at2", unread = true)),
+                Wire.task("t2", "Write release notes", Wire.agent("at2", unread = true), canArchive = true),
                 Wire.task("t3", "Plan the sprint", Wire.agent("at3", question = true)),
             ),
             memberships = listOf(Wire.membership("t1", "1"), Wire.membership("t2", "2"), Wire.membership("t3", "3")),

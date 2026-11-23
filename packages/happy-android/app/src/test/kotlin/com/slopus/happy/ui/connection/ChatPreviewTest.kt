@@ -57,6 +57,7 @@ class ChatPreviewTest {
 
     private val opened = mutableListOf<String>()
     private val previewed = mutableListOf<String>()
+    private val archived = mutableListOf<String>()
     private val actions = AgentHomeActions(
         onOpenConversation = { opened += it },
         onCompose = {},
@@ -64,6 +65,7 @@ class ChatPreviewTest {
         onSettingsRow = {},
         onSwitchAccount = {},
         onAdd = {},
+        onArchiveTask = { archived += it; "Only the owner can archive this task." },
     )
 
     private fun show(dark: Boolean = false, preview: Boolean = true) = rule.setHappyContent(dark) {
@@ -89,11 +91,29 @@ class ChatPreviewTest {
         assertEquals(listOf("at2"), previewed.distinct())
         // The screen less 12 a side, 460 tall, centred on the 891 high window.
         assertBox("card", rule.node(ChatPreviewTags.CARD).bounds, 12.dp, ((891 - 460) / 2f).dp, 387.dp, 460.dp)
-        assertBox("inside", rule.node(INSIDE).bounds, 12.dp, ((891 - 460) / 2f).dp, 387.dp, 460.dp)
-        rule.node(ChatPreviewTags.CARD).performClick()
+        assertTrue(rule.node(INSIDE).bounds.bottom <= rule.onNodeWithText("Archive task").bounds.top)
+        rule.node(INSIDE).performTouchInput { click() }
         rule.waitForIdle()
         assertEquals(listOf("at2"), opened)
         rule.onAllNodesWithTag(ChatPreviewTags.CARD).assertCountEquals(0)
+    }
+
+    @Test
+    fun archiveWaitsForConfirmationAndARefusalShowsTheAgentsWords() {
+        show()
+        hold("ab1")
+        rule.onNodeWithText("Archive task").assertDoesNotExist()
+        rule.node(ChatPreviewTags.SCRIM).performTouchInput { click(Offset(20f, 20f)) }
+        hold("at2")
+        rule.onNodeWithText("Archive task").performClick()
+        rule.onNodeWithText("Cancel").performClick()
+        assertTrue(archived.isEmpty())
+        hold("at2")
+        rule.onNodeWithText("Archive task").performClick()
+        rule.onNodeWithText("Archive").performClick()
+        rule.onNodeWithText("Only the owner can archive this task.").assertExists()
+        assertEquals(listOf("t2"), archived)
+        assertTrue(opened.isEmpty())
     }
 
     @Test

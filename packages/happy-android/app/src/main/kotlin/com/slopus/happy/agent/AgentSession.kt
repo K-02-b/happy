@@ -602,12 +602,17 @@ class AgentSession internal constructor(
      * agent's own words for the refusal, empty where it gave none (the
      * screen says it in its own).
      */
-    suspend fun leaveSurface(surfaceId: String): String? {
+    suspend fun leaveSurface(surfaceId: String): String? = confirmRemoval(Intent.LEAVE, "surface", surfaceId)
+
+    /** A confirmed task archive uses the same durable removal and reports an immediate refusal to home. */
+    suspend fun archiveTask(taskId: String): String? = confirmRemoval(Intent.ARCHIVE, "task", taskId)
+
+    private suspend fun confirmRemoval(action: String, kind: String, id: String): String? {
         // A second ask while one is on its way sends nothing more and shares its answer.
-        val intent = intents.pending.value.firstOrNull { it.kind == Intent.LEAVE && it.target == surfaceId }
+        val intent = intents.pending.value.firstOrNull { it.kind == action && it.of == kind && it.target == id }
         // The person confirmed and waits on it: tried at once, link or not (iOS's `attempt`).
         val verdict = if (intent != null) intents.attempt(intent.id)
-            else intents.enqueueAndAttempt(Intent.LEAVE, surfaceId, of("surface")).verdict
+            else intents.enqueueAndAttempt(action, id, of(kind)).verdict
         return (verdict as? IntentOutbox.Verdict.Refused)?.reason
     }
 

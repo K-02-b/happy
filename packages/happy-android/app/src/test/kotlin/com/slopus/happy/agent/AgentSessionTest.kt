@@ -1498,6 +1498,35 @@ class AgentSessionTest {
     }
 
     @Test
+    fun confirmedTaskArchiveUsesFreshVersionAndKeepsTheTaskGone(): Unit = runBlocking {
+        val matched = CompletableDeferred<String?>()
+        val gate = CompletableDeferred<Unit>()
+        val session = sessions(transport = {
+            object : Transport by agent {
+                override suspend fun request(method: String, path: String, credential: String, body: ByteArray?, headers: Map<String, String>, category: RequestCategory): TransportResponse = when {
+                    method == "GET" && path == "/v0/tasks/t1" -> TransportResponse(200, body = """{"task":{"id":"t1","version":"fresh"}}""".toByteArray())
+                    method == "POST" && path == "/v0/tasks/t1/archive" -> {
+                        matched.complete(headers["If-Match"])
+                        gate.await()
+                        TransportResponse(200, body = "{}".toByteArray())
+                    }
+                    else -> agent.request(method, path, credential, body, headers)
+                }
+            }
+        }).session(id)!!
+        agent.frames.send(Wire.hello("c0"))
+        eventually({ session.feed.value.title("at1") }) { it == "Fix login" }
+        val result = async { session.archiveTask("t1") }
+        assertEquals("fresh", withTimeout(5_000) { matched.await() })
+        eventually({ session.feed.value.title("at1") }) { it == null }
+        gate.complete(Unit)
+        assertNull(result.await())
+        assertTrue(session.intents.pending.value.isEmpty())
+        assertFalse("t1" in session.catalog.value.tasks)
+        assertEquals("Happy", session.feed.value.title("ab1"))
+    }
+
+    @Test
     fun aRefusedArchiveBringsTheTaskBackAndHomeSaysWhy(): Unit = runBlocking {
         val transport = { _: AgentConnectionCredentials ->
             object : Transport by agent {

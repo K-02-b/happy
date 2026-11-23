@@ -3,6 +3,7 @@ package com.slopus.happy.agent
 import androidx.compose.runtime.Immutable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** One row of an agent connection's home. [key] is stable for the row's whole life. */
 @Immutable
@@ -84,6 +85,8 @@ sealed interface AgentFeedRow {
         val delegating: Boolean = false,
         val workspaceId: String? = null,
         val lineChanges: WorkspaceLineChanges? = null,
+        /** Real task ID, only on a task root the server explicitly allows this person to archive. */
+        val archivableTaskId: String? = null,
     ) : AgentFeedRow {
         override val key get() = "agent-$agentId"
 
@@ -200,6 +203,7 @@ data class AgentFeed(val loaded: Boolean = false, val rows: List<AgentFeedRow> =
                 seed: String? = null, happy: Boolean = false,
                 /** A bot muted on the desktop: listed, its subtasks too, without activity or unread (iOS SidebarRows' `muted`). */
                 muted: Boolean = false,
+                archivableTaskId: String? = null,
             ): Boolean {
                 if (agentId in removed) return false
                 val agent = catalog.agents[agentId] ?: return false
@@ -223,6 +227,7 @@ data class AgentFeed(val loaded: Boolean = false, val rows: List<AgentFeedRow> =
                     waiting = !muted && wire.wait != null,
                     workspaceId = wire.workspaceId,
                     lineChanges = git[wire.workspaceId]?.takeIf { it.visible },
+                    archivableTaskId = archivableTaskId,
                 )
                 var delegating = false
                 if (nesting < 2) {
@@ -316,6 +321,7 @@ data class AgentFeed(val loaded: Boolean = false, val rows: List<AgentFeedRow> =
                     agentRows(
                         agentId, id?.let(intents.titles::get) ?: task.string("name"), ConversationKind.Task, 0,
                         picture = author?.takeIf { photo != null }?.let(TeamUser::photoPath), thumbhash = photo, seed = author ?: id ?: agentId,
+                        archivableTaskId = id?.takeIf { it.isNotBlank() && task["canArchive"] == JsonPrimitive(true) },
                     )
                 }
             }
