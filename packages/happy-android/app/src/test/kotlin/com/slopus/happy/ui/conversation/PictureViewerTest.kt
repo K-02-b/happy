@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
@@ -63,6 +64,27 @@ class PictureViewerTest {
     }
 
     private val names = listOf("first", "second", "third")
+
+    @Test fun downloadReadsThePageSelectedAfterASwipe() {
+        val bytes = png(40, 30, android.graphics.Color.GREEN)
+        val selected = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val source = object : ViewerSource {
+            override val downloads = true
+            override fun cached(key: String) = bytes
+            override suspend fun bytes(key: String): ByteArray { selected += key; return bytes }
+        }
+        rule.setHappyContent { PictureViewer(names.map { ViewerItem(it, it) }, 0, source) {} }
+        rule.node(PictureViewerTags.VIEWER).performTouchInput { swipeLeft() }
+        showing("second").assertExists()
+        selected.clear()
+        val button = rule.onNode(hasContentDescription("Download"))
+        val bounds = button.getBoundsInRoot()
+        assertDp("target width", 48, bounds.width)
+        assertDp("target height", 48, bounds.height)
+        button.performClick()
+        rule.waitUntil { selected.isNotEmpty() }
+        assertEquals(listOf("second"), selected.toList())
+    }
 
     /** Three pictures of the conversation, opened on [index]. */
     private fun showThree(index: Int = 0) {

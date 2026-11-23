@@ -175,6 +175,9 @@ interface ViewerSource {
     /** Whether the viewer offers Share. */
     val shares: Boolean get() = false
 
+    /** Conversation images may be saved to the public photo library. */
+    val downloads: Boolean get() = false
+
     /** The item as a file under [directory] (which the app's file provider shares), for the share sheet. */
     suspend fun shareable(key: String, directory: File): File? = null
 }
@@ -406,6 +409,12 @@ fun PictureViewer(
                 .padding(PictureViewing.CLOSE_INSET.dp)
                 .size(PictureViewing.CLOSE_SIZE.dp)
             if (source.shares) ShareButton(source, items[pager.currentPage], controls.align(Alignment.TopStart))
+            val current = items[pager.currentPage]
+            if (source.downloads && !current.isVideo) androidx.compose.runtime.key(source, current.key) {
+                PictureDownload(current, source, controls.align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(8.dp))
+            }
             if (bottom == null) IconButton(
                 onClick = close,
                 colors = IconButtonDefaults.iconButtonColors(contentColor = Color.White),

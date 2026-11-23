@@ -96,6 +96,7 @@ internal fun rememberConversationMediaStore(
 
 /** A conversation's pages for the viewer: a message's own pictures from the bytes it carries, the rest through [store]. */
 internal class ConversationViewerSource(entries: List<ConversationViewing.Entry>, private val store: ConversationMediaStore) : ViewerSource {
+    override val downloads = true
     private val byKey = entries.associateBy { it.item.key }
 
     override fun cached(key: String): ByteArray? = byKey[key]?.inline?.let { decode(it.data) }
