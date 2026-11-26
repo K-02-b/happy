@@ -128,6 +128,7 @@ data class MarkdownDiff(val blocks: List<Entry>) {
                 is MarkdownBlock.NumberedList -> block.items.joinToString("\n") { "ol${it.depth}:${it.number}:" + styled(it.spans) }
                 is MarkdownBlock.CodeBlock -> "code:${block.language}:" + block.content
                 is MarkdownBlock.Mermaid -> "mermaid:" + block.content
+                is MarkdownBlock.Math -> "math:" + block.formula.latex
                 MarkdownBlock.HorizontalRule -> "hr"
                 is MarkdownBlock.Options -> "options:" + block.items.joinToString("\u0000")
                 is MarkdownBlock.Table -> "table:" + (listOf(block.headers) + block.rows).joinToString("\n") { row -> row.joinToString("|") { styled(it) } }
@@ -144,6 +145,7 @@ data class MarkdownDiff(val blocks: List<Entry>) {
                 is MarkdownBlock.BulletList -> block.items.joinToString(" ") { text(it.spans) }
                 is MarkdownBlock.NumberedList -> block.items.joinToString(" ") { text(it.spans) }
                 is MarkdownBlock.CodeBlock -> block.content
+                is MarkdownBlock.Math -> block.formula.latex
                 is MarkdownBlock.Table -> (listOf(block.headers) + block.rows).flatten().joinToString(" ") { text(it) }
                 is MarkdownBlock.Buttons -> text(block.links)
                 else -> ""
@@ -221,7 +223,9 @@ data class MarkdownDiff(val blocks: List<Entry>) {
         private fun changed(old: MarkdownBlock, new: MarkdownBlock): List<Entry> {
             val before = inline(old)
             val after = inline(new)
-            if (before == null || after == null) return listOf(Entry.Removed(old), Entry.Added(new))
+            if (before == null || after == null || before.any { it.math != null } || after.any { it.math != null }) {
+                return listOf(Entry.Removed(old), Entry.Added(new))
+            }
             return listOf(Entry.Changed(old, new, words(before, after)))
         }
 

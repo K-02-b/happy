@@ -13,7 +13,10 @@ enum class SpanStyle { Italic, Bold, Semibold, Code }
 
 /** [button]: a link whose title is exactly `button` (API.md, "Buttons"); only a Happy link is ever shown as one. */
 @Immutable
-data class MarkdownSpan(val styles: Set<SpanStyle>, val text: String, val url: String? = null, val button: Boolean = false)
+data class MarkdownSpan(
+    val styles: Set<SpanStyle>, val text: String, val url: String? = null, val button: Boolean = false,
+    val math: MarkdownMath? = null,
+)
 
 @Immutable
 sealed interface MarkdownBlock {
@@ -25,6 +28,7 @@ sealed interface MarkdownBlock {
     data class NumberedList(val items: List<NumberedItem>) : MarkdownBlock
     data class CodeBlock(val language: String?, val content: String) : MarkdownBlock
     data class Mermaid(val content: String) : MarkdownBlock
+    data class Math(val formula: MarkdownMath) : MarkdownBlock
     data object HorizontalRule : MarkdownBlock
     /** `<options>` the agent offers; tapping one sends it as the next message. */
     data class Options(val items: List<String>) : MarkdownBlock
@@ -34,7 +38,9 @@ sealed interface MarkdownBlock {
     data class Buttons(val links: List<MarkdownSpan>) : MarkdownBlock
 }
 
-private val SPAN_PATTERN = Regex("""(\*\*(.*?)(?:\*\*|$))|(\*(.*?)(?:\*|$))|(\[([^\]]*)\](?:\(((?:[^()]|\([^()]*\))+)\))?)|(`(.*?)(?:`|$))""")
+private val LINK_DESTINATION = """\(((?:[^()]|\([^()]*\))+)\)"""
+private val SPAN_PATTERN = Regex("""(\*\*(.*?)(?:\*\*|$))|(\*(.*?)(?:\*|$))|(\[([^\]]*)\](?:$LINK_DESTINATION)?)|(`(.*?)(?:`|$))""")
+private val MATH_LINK_DESTINATION = Regex(LINK_DESTINATION)
 private val URL_PATTERN = Regex("""https?://[^\s<]+""")
 private val TRAILING_PUNCTUATION = Regex("""[),.;:!?]$""")
 private val TABLE_SEPARATOR = Regex("""^[|\s\-:=]*$""")
@@ -116,7 +122,7 @@ fun settleSettingsLinks(blocks: List<MarkdownBlock>, hasPage: (String) -> Boolea
         return parsed.instanceId == null && (parsed.link as? HappyLink.Settings)?.page?.let(hasPage) == false
     }
     fun settle(spans: List<MarkdownSpan>): List<MarkdownSpan> =
-        if (spans.none(::inert)) spans else spans.map { if (inert(it)) MarkdownSpan(it.styles, it.text) else it }
+        if (spans.none(::inert)) spans else spans.map { if (inert(it)) it.copy(url = null, button = false) else it }
     var changed = false
     val out = ArrayList<MarkdownBlock>(blocks.size)
     for (block in blocks) {
@@ -179,27 +185,65 @@ fun parseMarkdownSpans(markdown: String, header: Boolean): List<MarkdownSpan> = 
  * (`**[X](url)**` is one bold link).
  */
 private fun MutableList<MarkdownSpan>.addSpans(markdown: String, header: Boolean, styles: Set<SpanStyle>) {
-    var lastIndex = 0
-    for (match in SPAN_PATTERN.findAll(markdown)) {
-        // JS's global exec never yields an empty match here, but Kotlin's
-        // findAll steps past one; an empty match carries nothing either way.
-        if (match.value.isEmpty()) continue
-        val plain = markdown.substring(lastIndex, match.range.first)
-        if (plain.isNotEmpty()) pushTextWithAutoLinks(plain, styles)
-        val g = match.groups
-        when {
-            g[1] != null -> addSpans(g[2]?.value.orEmpty(), header, if (header) styles else styles + SpanStyle.Bold)
-            g[3] != null -> addSpans(g[4]?.value.orEmpty(), header, if (header) styles else styles + SpanStyle.Italic)
-            g[5] != null -> {
-                val target = g[7]?.value
-                if (target != null) add(link(g[6]!!.value, target, styles))
-                else pushTextWithAutoLinks("[${g[6]!!.value}]", styles)
-            }
-            g[8] != null -> add(MarkdownSpan(styles + SpanStyle.Code, g[9]?.value.orEmpty()))
+    val tokens = mathTokens(markdown)
+    // Keep offsets aligned with the original line but hide TeX punctuation
+    // from Markdown. Emphasis can still wrap an entire formula.
+    val masked = if (tokens.isEmpty()) markdown else StringBuilder(markdown).apply {
+        for (token in tokens) for (i in token.start until token.end) setCharAt(i, 'x')
+    }.toString()
+    fun plain(start: Int, end: Int, style: Set<SpanStyle>, url: String? = null, autoLinks: Boolean = true) {
+        fun text(value: String) {
+            if (value.isEmpty()) return
+            if (autoLinks && url == null) pushTextWithAutoLinks(value, style)
+            else add(MarkdownSpan(style, value, url))
         }
-        lastIndex = match.range.last + 1
+        var at = start
+        for (token in tokens) {
+            if (token.start < start || token.end > end) continue
+            text(markdown.substring(at, token.start))
+            val math = token.math
+            add(MarkdownSpan(style, math?.source ?: "$", url, math = math))
+            at = token.end
+        }
+        text(markdown.substring(at, end))
     }
-    if (lastIndex < markdown.length) pushTextWithAutoLinks(markdown.substring(lastIndex), styles)
+    fun parse(part: String, offset: Int, style: Set<SpanStyle>) {
+        var lastIndex = 0
+        for (match in SPAN_PATTERN.findAll(part)) {
+            if (match.value.isEmpty()) continue
+            plain(offset + lastIndex, offset + match.range.first, style)
+            val g = match.groups
+            fun original(group: MatchGroup): String = markdown.substring(offset + group.range.first, offset + group.range.last + 1)
+            when {
+                g[1] != null -> g[2]?.let { parse(it.value, offset + it.range.first, if (header) style else style + SpanStyle.Bold) }
+                g[3] != null -> g[4]?.let { parse(it.value, offset + it.range.first, if (header) style else style + SpanStyle.Italic) }
+                g[5] != null -> {
+                    val target = g[7]?.let(::original)
+                    val label = g[6]!!
+                    if (target != null) {
+                        val linked = link(original(label), target, style)
+                        val start = offset + label.range.first
+                        val end = offset + label.range.last + 1
+                        if (!linked.button && tokens.any { it.start >= start && it.end <= end }) plain(start, end, style, linked.url, autoLinks = false)
+                        else add(linked)
+                    } else plain(offset + match.range.first, offset + match.range.last + 1, style)
+                }
+                g[8] != null -> add(MarkdownSpan(style + SpanStyle.Code, g[9]?.let(::original).orEmpty()))
+            }
+            lastIndex = match.range.last + 1
+        }
+        plain(offset + lastIndex, offset + part.length, style)
+    }
+    parse(masked, 0, styles)
+}
+
+internal fun mathTokens(text: String): List<MathDelimiters.Inline> = MathDelimiters.inline(text) { at ->
+    when (text[at]) {
+        ']' -> MATH_LINK_DESTINATION.matchAt(text, at + 1)?.let { it.range.last + 1 }
+        'h' -> if (text.startsWith("https://", at) || text.startsWith("http://", at))
+            URL_PATTERN.matchAt(text, at)?.let { it.range.last + 1 } else null
+        else -> null
+    }
 }
 
 /**
@@ -263,7 +307,20 @@ private fun MutableList<MarkdownBlock>.addLifting(block: MarkdownBlock) {
 
 /** Splits a pipe row into cells, dropping only the empty cells the outer pipes make. */
 private fun splitTableRow(line: String): List<String> {
-    var cells = line.trim().split('|').map { it.trim() }
+    val row = line.trim()
+    val math = mathTokens(row).filter { it.math != null }
+    var cells = if (math.isEmpty()) row.split('|').map { it.trim() } else buildList {
+        var start = 0
+        var formula = 0
+        for (i in row.indices) {
+            while (formula < math.size && math[formula].end <= i) formula++
+            if (row[i] == '|' && (formula == math.size || i < math[formula].start)) {
+                add(row.substring(start, i).trim())
+                start = i + 1
+            }
+        }
+        add(row.substring(start).trim())
+    }
     if (cells.isNotEmpty() && cells.first() == "") cells = cells.drop(1)
     if (cells.isNotEmpty() && cells.last() == "") cells = cells.dropLast(1)
     return cells
@@ -319,18 +376,26 @@ fun parseMarkdownBlocks(markdown: String, frontmatter: Boolean = false): List<Ma
 
         val trimmed = line.trim()
 
-        if (trimmed.startsWith("```")) {
-            val language = trimmed.substring(3).trim().ifEmpty { null }
+        val marker = trimmed.firstOrNull()
+        if ((marker == '`' || marker == '~') && trimmed.take(3) == marker.toString().repeat(3)) {
+            val fence = trimmed.takeWhile { it == marker }
+            val language = trimmed.drop(fence.length).trim().ifEmpty { null }
             val content = ArrayList<String>()
             while (index < lines.size) {
-                val next = lines[index]
-                index++
-                if (next.trim() == "```") break
+                val next = lines[index++]
+                val end = next.trim()
+                if (end.length >= fence.length && end.all { it == marker }) break
                 content.add(next)
             }
             val text = content.joinToString("\n")
             blocks.add(if (language == "mermaid") MarkdownBlock.Mermaid(text) else MarkdownBlock.CodeBlock(language, text))
             continue
+        }
+
+        MathDelimiters.display(lines, index - 1, trimmed)?.let { (formula, next) ->
+            blocks.add(MarkdownBlock.Math(formula))
+            index = next
+            continue@outer
         }
 
         if (trimmed == "---") {

@@ -1,0 +1,18 @@
+MathJax and MathJax New Computer Modern SVG font, versions 4.1.3
+Copyright (c) 2009-2026 The MathJax Consortium
+Distributed under the Apache License, Version 2.0 (APACHE-2.0.txt).
+The JavaScript has been bundled, transpiled, minified and compressed by Happy.
+  https://www.npmjs.com/package/@mathjax/src/v/4.1.3
+  https://www.npmjs.com/package/@mathjax/mathjax-newcm-font/v/4.1.3
+
+AndroidSVG 1.4
+Copyright (c) Paul LeBeau
+Distributed under the Apache License, Version 2.0 (APACHE-2.0.txt).
+  https://github.com/BigBadaboom/androidsvg
+
+Mozilla Rhino 1.9.2 — MPL 2.0 and portions under the licenses in RHINO-LICENSE.txt.
+The complete corresponding covered source is available without charge at:
+  https://github.com/mozilla/rhino/archive/refs/tags/Rhino1_9_2_Release.tar.gz
+  https://repo.maven.apache.org/maven2/org/mozilla/rhino/1.9.2/rhino-1.9.2-sources.jar
+The Rhino files are unmodified; to obtain and use them, refer to the above
+source and to RHINO-LICENSE.txt in this directory.

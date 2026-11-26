@@ -126,7 +126,7 @@ private fun MarkdownDiffRow(row: MarkdownDiff.Row, onExpand: (Int) -> Unit) {
             is MarkdownDiff.Entry.Same -> Box(Modifier.testTag(MarkdownDiffTags.SAME)) { MarkdownBlockView(entry.block) }
             is MarkdownDiff.Entry.Added -> Washed(palette.rowAdd, MarkdownDiffTags.ADDED) { MarkdownBlockView(entry.block) }
             is MarkdownDiff.Entry.Removed -> Washed(palette.rowDel, MarkdownDiffTags.REMOVED) {
-                val struck = entry.block.inlineWords()
+                val struck = entry.block.inlineWords()?.takeUnless { spans -> spans.any { it.math != null } }
                 if (struck != null) DiffBlockText(entry.block, struck.map { MarkdownDiff.DiffWord(it, MarkdownDiff.WordChange.Deleted) }, wordWash = false)
                 else MarkdownBlockView(entry.block)
             }

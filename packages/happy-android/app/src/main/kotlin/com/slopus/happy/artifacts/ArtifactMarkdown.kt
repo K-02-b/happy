@@ -1,6 +1,8 @@
 package com.slopus.happy.artifacts
 
 import com.slopus.happy.chat.markdown.MarkdownFrontmatter
+import com.slopus.happy.chat.markdown.MathDelimiters
+import com.slopus.happy.chat.markdown.mathTokens
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.nio.ByteBuffer
@@ -161,7 +163,10 @@ object ArtifactMarkdown {
     private fun prepareBody(markdown: String): String {
         val out = ArrayList<String>()
         var fence: String? = null
-        for (text in joiningSoftBreaks(markdown).split('\n')) {
+        val lines = joiningSoftBreaks(markdown).split('\n')
+        var index = 0
+        while (index < lines.size) {
+            val text = lines[index++]
             val trimmed = text.trim(' ', '\t')
             val open = fence
             if (open != null) {
@@ -173,6 +178,11 @@ object ArtifactMarkdown {
             if (marker != null) {
                 fence = marker
                 out += text
+                continue
+            }
+            MathDelimiters.display(lines, index - 1, trimmed)?.let { (_, end) ->
+                out += lines.subList(index - 1, end)
+                index = end
                 continue
             }
             // A table keeps its cells; a picture can't be drawn in one.
@@ -216,7 +226,9 @@ object ArtifactMarkdown {
         var result = line
         val images = ArrayList<String>()
         for (pattern in listOf(MEDIA, SOURCE)) {
+            val math = mathTokens(result).mapNotNull { if (it.math != null) it.start until it.end else null }
             for (match in pattern.findAll(result).toList().asReversed()) {
+                if (math.any { it.overlaps(match.range) }) continue
                 val tag = match.value
                 val source = attribute("src", tag) ?: continue
                 if ('>' in source) continue
@@ -256,12 +268,13 @@ object ArtifactMarkdown {
 
     /** The line with each picture on a line of its own, outside code spans. */
     internal fun split(line: String): List<String> {
-        val code = CODE_SPAN.findAll(line).map { it.range }.toList()
+        val protected = CODE_SPAN.findAll(line).map { it.range }.toList() +
+            mathTokens(line).mapNotNull { if (it.math != null) it.start until it.end else null }
         val images = LINKED_IMAGE.findAll(line).map { it.range to it.groups[1]!!.range }.toList() +
             IMAGE.findAll(line).map { it.range to it.range }.toList()
         val pieces = ArrayList<Pair<IntRange, IntRange>>()
         for ((range, image) in images.sortedBy { it.first.first }) {
-            if (code.any { it.overlaps(range) } || pieces.any { it.first.overlaps(range) }) continue
+            if (protected.any { it.overlaps(range) } || pieces.any { it.first.overlaps(range) }) continue
             pieces += range to image
         }
         if (pieces.isEmpty()) return listOf(line)
@@ -288,7 +301,10 @@ object ArtifactMarkdown {
         var fence: String? = null
         // The previous line is paragraph text a soft break may continue.
         var continues = false
-        for (text in markdown.replace("\r\n", "\n").split('\n')) {
+        val lines = markdown.replace("\r\n", "\n").split('\n')
+        var index = 0
+        while (index < lines.size) {
+            val text = lines[index++]
             val trimmed = text.trim(' ', '\t')
             val open = fence
             if (open != null) {
@@ -300,6 +316,12 @@ object ArtifactMarkdown {
             if (marker != null) {
                 fence = marker
                 out += text
+                continues = false
+                continue
+            }
+            MathDelimiters.display(lines, index - 1, trimmed)?.let { (_, end) ->
+                out += lines.subList(index - 1, end)
+                index = end
                 continues = false
                 continue
             }

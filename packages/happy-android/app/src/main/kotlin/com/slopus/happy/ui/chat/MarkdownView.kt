@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -102,6 +104,8 @@ object MarkdownTags {
     const val RULE = "markdown.rule"
     const val OPTION = "markdown.option"
     const val TABLE = "markdown.table"
+    const val MATH_INLINE = "markdown.math.inline"
+    const val MATH_DISPLAY = "markdown.math.display"
     const val BUTTON = "markdown.button"
     /** A button's link that opens nothing here, shown as its words. */
     const val BUTTON_INERT = "markdown.button.inert"
@@ -185,6 +189,8 @@ object MarkdownSpec {
  *   green and reads "Copied" for 1.5 s (happy-app alerts instead).
  * - Mermaid: a diagram in a WebView (see MermaidView); the code block where
  *   there is no WebView to use.
+ * - Math: native inline layout at the surrounding font size and centered,
+ *   horizontally scrollable display math at 16 sp with 8 dp above/below.
  * - Rule: 1 high, divider colour, 8 above and below.
  * - Options: a column 8 apart, 8 above and below; each a surfaceHighest row,
  *   radius 12, padding 12/8, 16/24 text; pressing sends it.
@@ -259,6 +265,7 @@ internal fun MarkdownBlockView(
         is MarkdownBlock.NumberedList -> ListBlock(block.items.map { Triple("${it.number}.", it.depth, it.spans) })
         is MarkdownBlock.CodeBlock -> CodeBlock(block.content, block.language)
         is MarkdownBlock.Mermaid -> MermaidView(block.content) { CodeBlock(block.content, "mermaid") }
+        is MarkdownBlock.Math -> DisplayMath(block.formula)
         MarkdownBlock.HorizontalRule -> Box(
             Modifier
                 .padding(vertical = MarkdownSpec.ruleMargin)
@@ -302,38 +309,40 @@ private fun LinkButtons(links: List<MarkdownSpan>) {
     }
 }
 
-@Composable
-private fun rememberSpans(spans: List<MarkdownSpan>): AnnotatedString {
-    val text = HappyTheme.colors.text
-    val links = LocalMarkdownLinks.current
-    return remember(spans, text, links) { spansToAnnotatedString(spans, links) }
-}
-
 /**
  * Rendered spans as text; its web links tap and long-press through the
  * screen's [LinkOpener][com.slopus.happy.ui.browser.LinkOpener] where there is one.
  */
 @Composable
-private fun SpansText(spans: List<MarkdownSpan>, style: TextStyle, color: Color, modifier: Modifier = Modifier, onLayout: ((TextLayoutResult) -> Unit)? = null) {
-    val text = rememberSpans(spans)
+internal fun SpansText(spans: List<MarkdownSpan>, style: TextStyle, color: Color, modifier: Modifier = Modifier, onLayout: ((TextLayoutResult) -> Unit)? = null) {
+    val links = LocalMarkdownLinks.current
+    val formulas = remember(spans) { spans.mapNotNull { it.math } }
+    val shapes = rememberMath(formulas)
     val layout = remember { mutableStateOf<TextLayoutResult?>(null) }
+    val maxWidth = if (shapes.isEmpty()) 0 else layout.value?.layoutInput?.constraints?.maxWidth ?: 0
+    val fontPx = with(LocalDensity.current) { style.fontSize.toPx() }
+    val inline = remember(spans, shapes, maxWidth, fontPx, color) {
+        if (shapes.isEmpty()) emptyMap() else buildMap {
+            spans.forEachIndexed { index, span ->
+                val shape = shapes[span.math] ?: return@forEachIndexed
+                if (shape.widthEm * fontPx <= maxWidth) put(mathId(index), inlineMath(shape, color))
+            }
+        }
+    }
+    val text = remember(spans, links, inline) { annotatedSpans(spans, links, inline.keys) }
     // A link to a conversation at work shimmers (desktop's busy reference link).
     val busy = LocalBusyLinks.current?.takeIf { text.hasLinkAnnotations(0, text.length) }
     val laid = if (busy != null) layout.value else null
     val boxes = remember(text, laid, busy) { if (busy == null || laid == null) emptyList() else busyLinkBoxes(text, laid, busy) }
-    Text(
-        text = text,
-        style = style,
-        color = color,
-        onTextLayout = {
+    val onTextLayout: (TextLayoutResult) -> Unit = {
             layout.value = it
             onLayout?.invoke(it)
-        },
-        modifier = modifier
-            .webLinkGestures(text, layout)
-            .shimmerBoxes(boxes, ShimmerSpec.sheen(color, LocalLinkGround.current ?: HappyTheme.colors.surface))
-            .revealText(layout),
-    )
+    }
+    val gestures = modifier.webLinkGestures(text, layout)
+        .shimmerBoxes(boxes, ShimmerSpec.sheen(color, LocalLinkGround.current ?: HappyTheme.colors.surface))
+        .revealText(layout)
+    if (inline.isEmpty()) Text(text, gestures, color = color, style = style, onTextLayout = onTextLayout)
+    else BasicText(text, gestures, style = style.copy(color = color), onTextLayout = onTextLayout, inlineContent = inline)
 }
 
 /**
@@ -350,8 +359,14 @@ private val LocalMarkdownLinks = staticCompositionLocalOf<((String) -> Unit)?> {
 private val LinkStyles = TextLinkStyles(style = ComposeSpanStyle(textDecoration = TextDecoration.Underline))
 
 /** RenderSpans: each span's styles over the block's, http(s) links tappable. */
-fun spansToAnnotatedString(spans: List<MarkdownSpan>, onLink: ((String) -> Unit)? = null): AnnotatedString = buildAnnotatedString {
-    for (span in spans) {
+fun spansToAnnotatedString(spans: List<MarkdownSpan>, onLink: ((String) -> Unit)? = null): AnnotatedString = annotatedSpans(spans, onLink, emptySet())
+
+private fun annotatedSpans(spans: List<MarkdownSpan>, onLink: ((String) -> Unit)?, inline: Set<String>): AnnotatedString = buildAnnotatedString {
+    for ((index, span) in spans.withIndex()) {
+        fun appendBody() {
+            val id = mathId(index)
+            if (id in inline) appendInlineContent(id, span.text) else append(span.text)
+        }
         val style = ComposeSpanStyle(
             fontWeight = if (SpanStyle.Bold in span.styles || SpanStyle.Semibold in span.styles) FontWeight.SemiBold else null,
             fontStyle = if (SpanStyle.Italic in span.styles) FontStyle.Italic else null,
@@ -360,13 +375,13 @@ fun spansToAnnotatedString(spans: List<MarkdownSpan>, onLink: ((String) -> Unit)
         val url = span.url
         if (url != null && com.slopus.happy.references.HappyReferences.mention(url)) {
             // A person: in the strong face, opening nothing, as in a conversation.
-            withStyle(style.copy(fontWeight = FontWeight.SemiBold)) { append(span.text) }
+            withStyle(style.copy(fontWeight = FontWeight.SemiBold)) { appendBody() }
         } else if (url != null && onLink != null) {
-            withLink(LinkAnnotation.Clickable(url, LinkStyles) { onLink(url) }) { withStyle(style) { append(span.text) } }
+            withLink(LinkAnnotation.Clickable(url, LinkStyles) { onLink(url) }) { withStyle(style) { appendBody() } }
         } else if (url != null && isHttpMarkdownLink(url)) {
-            withLink(LinkAnnotation.Url(url, LinkStyles)) { withStyle(style) { append(span.text) } }
+            withLink(LinkAnnotation.Url(url, LinkStyles)) { withStyle(style) { appendBody() } }
         } else {
-            withStyle(style) { append(span.text) }
+            withStyle(style) { appendBody() }
         }
     }
 }

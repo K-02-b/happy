@@ -313,25 +313,28 @@ internal class ProseBuilder(resolver: FontFamily.Resolver) {
 
     /** One block as MarkdownView lays it out, or null for one it composes. */
     private fun part(block: MarkdownBlock, geometry: ProseGeometry, available: Int): ProsePart? = when (block) {
-        is MarkdownBlock.Text -> {
+        is MarkdownBlock.Text -> if (block.content.any { it.math != null }) null else {
             val top = geometry.px(MarkdownSpec.textMarginTop)
             val piece = text(block.content, MarkdownSpec.text, geometry, available, y = top)
             ProsePart(block, null, listOf(piece), NO_RULES, piece.layout.size.width, top + piece.layout.size.height + geometry.px(MarkdownSpec.textMarginBottom))
         }
-        is MarkdownBlock.Header -> {
+        is MarkdownBlock.Header -> if (block.content.any { it.math != null }) null else {
             val (style, margins) = MarkdownSpec.headers[(block.level - 1).coerceIn(0, 5)]
             val top = geometry.px(margins.first)
             val piece = text(block.content, style, geometry, available, y = top)
             ProsePart(block, null, listOf(piece), NO_RULES, piece.layout.size.width, top + piece.layout.size.height + geometry.px(margins.second))
         }
-        is MarkdownBlock.BulletList -> list(block, block.items.map { Triple(MarkdownSpec.bullets[it.depth.coerceAtMost(2)], it.depth, it.spans) }, geometry, available)
-        is MarkdownBlock.NumberedList -> list(block, block.items.map { Triple("${it.number}.", it.depth, it.spans) }, geometry, available)
+        is MarkdownBlock.BulletList -> if (block.items.any { it.spans.any { span -> span.math != null } }) null
+            else list(block, block.items.map { Triple(MarkdownSpec.bullets[it.depth.coerceAtMost(2)], it.depth, it.spans) }, geometry, available)
+        is MarkdownBlock.NumberedList -> if (block.items.any { it.spans.any { span -> span.math != null } }) null
+            else list(block, block.items.map { Triple("${it.number}.", it.depth, it.spans) }, geometry, available)
         MarkdownBlock.HorizontalRule -> {
             val margin = geometry.px(MarkdownSpec.ruleMargin)
             val line = geometry.px(1.dp)
             ProsePart(block, null, emptyList(), intArrayOf(margin, line), available, margin + line + margin)
         }
-        is MarkdownBlock.CodeBlock, is MarkdownBlock.Mermaid, is MarkdownBlock.Options, is MarkdownBlock.Table, is MarkdownBlock.Image, is MarkdownBlock.Buttons -> null
+        is MarkdownBlock.CodeBlock, is MarkdownBlock.Mermaid, is MarkdownBlock.Options, is MarkdownBlock.Table,
+        is MarkdownBlock.Image, is MarkdownBlock.Buttons, is MarkdownBlock.Math -> null
     }
 
     /**
