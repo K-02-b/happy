@@ -22,6 +22,10 @@ public struct HomeSnapshot: Equatable, Sendable {
     /// its way back, "connecting…", as a Happy account's socket is, never
     /// an `error` home says. Android's `AgentSession.reconnecting`.
     public var reconnecting = false
+    /// The daemon said it is draining to restart (its hello's `draining`,
+    /// or `daemon.draining`): writes are refused until a new process says
+    /// hello. Kept through the reconnect in between.
+    public var draining = false
     /// An action the computer refused, said for a moment while it rolls back.
     public var notice: String?
     public init() {}
@@ -45,6 +49,8 @@ public actor SyncEngine {
     /// The documents open on this account and those with changes still to
     /// send; the stream's live document frames go to them.
     public nonisolated let documents: DocumentLibrary
+    /// Who else looks at the conversations and Surfaces on screen.
+    public nonisolated let viewers: ViewersStore
     /// The todo lists open on this account or with changes on their way.
     public nonisolated let todos: TodoLibrary
     /// The vaults' folders, Trash and settings open on this account, and
@@ -165,6 +171,9 @@ public actor SyncEngine {
     private var refresh: Task<Void, Never>?
     private var delivery: Task<Void, Never>?
     private var messageDelivery: Task<Void, Never>?
+    /// The wait before the next try of a send that failed, cut short once
+    /// the computer is verified again (`allowDelivery`).
+    private var messageBackoff: Task<Void, Never>?
     private var messageListeners: [UUID: (agentID: String, continuation: AsyncStream<DeliveryEvent>.Continuation)] = [:]
     private var profileListeners: [UUID: AsyncStream<Void>.Continuation] = [:]
     private var verified = false
@@ -231,6 +240,7 @@ public actor SyncEngine {
         })
         self.intents = intents
         documents = DocumentLibrary(client: client, directory: directory)
+        viewers = ViewersStore { streamId, targets in try await client.putViewers(streamId: streamId, targets: targets) }
         let spaces = Store(client: client, offline: offline, intents: intents)
         self.spaces = spaces
         let keep = EngineResources()
@@ -304,7 +314,8 @@ public actor SyncEngine {
         guard !backgrounded else { return }
         backgrounded = true
         // Only a verified stream is held: a held winner brings no hello to verify.
-        guard !stopped, runner != nil, snapshot.live, verified, eventStream != nil else { await pause(); return }
+        // Unheld, its close ends what it looked at on the server.
+        guard !stopped, runner != nil, snapshot.live, verified, eventStream != nil else { await viewers.setForeground(false); await pause(); return }
         let id = UUID()
         holdID = id
         let deadline = ContinuousClock.now + streamHoldDuration
@@ -312,11 +323,13 @@ public actor SyncEngine {
         let release = await streamHold { [weak self] in Task { await self?.expireHold(id) } }
         guard holdID == id else { await release?(); return }
         releaseHold = release
-        guard release != nil else { await expireHold(id); return }
+        guard release != nil else { await viewers.setForeground(false); await expireHold(id); return }
         holdTimer = Task {
             do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
             await self.expireHold(id)
         }
+        // Held, the stream stays: the store says `[]` on it within the hold.
+        await viewers.setForeground(false)
         await intents.setOnline(false)
     }
 
@@ -333,6 +346,7 @@ public actor SyncEngine {
             guard await pause() else { return }
         }
         backgrounded = false
+        await viewers.setForeground(true)
         holdID = nil; holdDeadline = nil
         holdTimer?.cancel(); holdTimer = nil
         let release = releaseHold; releaseHold = nil
@@ -379,6 +393,7 @@ public actor SyncEngine {
         await intents.setOnline(false)
         guard generation == pausedGeneration else { return false }
         await documents.closed()
+        await viewers.closed()
         await spaces.pause()
         guard generation == pausedGeneration else { return false }
         if snapshot.live { streamHeard = .now }
@@ -433,6 +448,7 @@ public actor SyncEngine {
         await pause()
         await spaces.stop()
         await documents.stop()
+        await viewers.stop()
         await todos.stop()
         await vaults.stop()
         await feed.stop()
@@ -568,6 +584,7 @@ public actor SyncEngine {
                         // anything is delivered.
                         if resuming && !continued { await readAgain(generation) }
                         snapshot.live = true; snapshot.error = nil; snapshot.reconnecting = false; attempt = 0
+                        snapshot.draining = hello["draining"] == .bool(true)
                         snapshot.syncing = !verified
                         streamDaemon = daemon
                         // The process a read verified answering again is the
@@ -595,6 +612,7 @@ public actor SyncEngine {
                         await lookups.opened()
                         // The documents on screen, as the chat on screen.
                         await documents.opened(hello)
+                        await viewers.opened(hello)
                         // Conversations and lists read again only for what they missed.
                         await spaces.externalOpened(missedBefore: continued ? nil : streamStart)
                         // Home verified before this hello came.
@@ -605,6 +623,10 @@ public actor SyncEngine {
                     }
                     if DocumentStreams.isDocumentFrame(frame.event) {
                         await documents.frame(frame.event, data: frame.data)
+                        continue
+                    }
+                    if ViewersStore.isViewersFrame(frame.event) {
+                        await viewers.frame(frame.data)
                         continue
                     }
                     guard let event = try? JSONValue.decode(Data(frame.data.utf8)) else { continue }
@@ -620,6 +642,13 @@ public actor SyncEngine {
                        gitInterest.contains(id), let value = event["payload"]?["git"],
                        let state = try? JSONDecoder().decode(WorkspaceLineChanges.self, from: JSONEncoder().encode(value)) {
                         receiveGit([id: state])
+                    }
+                    // Only this process's: a journal kept across a restart
+                    // replays the one before's.
+                    if event["type"] == .string("daemon.draining"), event["payload"]?["draining"] != .bool(false),
+                       streamDaemon == nil || event["payload"]?["daemonId"]?.stringValue.map({ $0 == streamDaemon }) != false {
+                        snapshot.draining = true
+                        publish()
                     }
                     if event["type"] == .string("profile.updated") {
                         profileChanged()
@@ -704,6 +733,7 @@ public actor SyncEngine {
             }
             if resetStream { await resetCarrier() }
             await documents.closed()
+            await viewers.closed()
             guard current(generation) else { return }
             snapshot.live = false
             snapshot.reconnecting = true
@@ -738,6 +768,10 @@ public actor SyncEngine {
     }
 
     private func allowDelivery(_ generation: Int) async {
+        // A send refused or unanswered before (a daemon draining for an
+        // update answers every write 503) goes again now, not when the
+        // backoff those failures built up, up to 30 seconds, comes round.
+        messageBackoff?.cancel()
         beginDelivery(generation)
         beginMessageDelivery(generation)
         await intents.setOnline(deliveryAllowed)
@@ -919,6 +953,9 @@ public actor SyncEngine {
         guard let id, let desktop else { return }
         if id == desktop.profile?.userId || users[id] != nil { scheduleReconcile(generation) }
     }
+
+    /// The team's members as the newest bootstrap named them, by ID.
+    public func teammates() -> [String: TeamUser] { users }
 
     /// The bootstrap's `teammates`, kept for the next launch: names and
     /// pictures for the tasks' authors. Standalone, it sends none.
@@ -1295,6 +1332,14 @@ public actor SyncEngine {
         return try? await intents.enqueue(.archive, target: id, value: .object(["kind": .string(kind)]))
     }
 
+    /// Moves a bot or task (`move.kind`) in home's list: it stands where it
+    /// was put at once, and goes back only if the computer refuses.
+    @discardableResult
+    public func reorder(_ move: SidebarReorder.Move) async -> Intent? {
+        guard !stopped else { return nil }
+        return try? await intents.enqueue(.reorder, target: move.id, value: .object(["kind": .string(move.kind), "afterId": move.afterId.map(JSONValue.string) ?? .null]))
+    }
+
     /// Leaves a task or Surface (`kind`): out of this person's list at once.
     @discardableResult
     public func leave(kind: String, id: String) async -> Intent? {
@@ -1428,6 +1473,9 @@ public actor SyncEngine {
                 case "agent": try await client.archiveAgent(intent.target, mutationId: intent.id)
                 default: try await client.archiveTask(intent.target)
                 }
+            case .reorder:
+                let afterId = intent.value["afterId"]?.stringValue
+                if kind == "bot" { try await client.reorderBot(intent.target, after: afterId, mutationId: intent.id) } else { try await client.reorderTask(intent.target, after: afterId, mutationId: intent.id) }
             case .leave:
                 if kind == "surface" { try await client.leaveSurface(intent.target, mutationId: intent.id) } else { try await client.leaveTask(intent.target, mutationId: intent.id) }
             case .join:
@@ -1570,7 +1618,12 @@ public actor SyncEngine {
                     for listener in messageListeners.values where listener.agentID == message.agentID { listener.continuation.yield(.failed(message.id, message.failure ?? "")) }
                     continue
                 }
-                do { try await Task.sleep(for: .seconds(min(30, 1 << min(attempt, 5)))) } catch { return }
+                let delay = Duration.seconds(min(30, 1 << min(attempt, 5)))
+                let backoff = Task { _ = try? await Task.sleep(for: delay) }
+                messageBackoff = backoff
+                await withTaskCancellationHandler { await backoff.value } onCancel: { backoff.cancel() }
+                if messageBackoff == backoff { messageBackoff = nil }
+                guard !Task.isCancelled else { return }
                 attempt += 1
             }
         }

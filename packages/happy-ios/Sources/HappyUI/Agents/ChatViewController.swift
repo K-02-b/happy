@@ -228,6 +228,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     /// on a glass capsule between the bar's own glass buttons.
     private let header = ChatHeaderView()
     private var titleView: ChatTitleView { header.titleView }
+    /// Who else has this conversation open, left of Compose; a new task
+    /// gets it once the computer has made it.
+    private var viewersItem: ViewersBarItem?
 
     init(session: Session, agentId: String, title: String, spaceId: String?, intro: Intro?, newTask: NewTask? = nil, prefill: ChatPrefill? = nil, saying: String? = nil, previewing: Bool = false) {
         self.session = session
@@ -265,6 +268,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         header.resize()
         navigationItem.titleView = header
         navigationItem.largeTitleDisplayMode = .never
+        if newTask == nil, !previewing {
+            viewersItem = ViewersBarItem(session: session, target: .agent(agentId), ground: UIColor(Palette.surface))
+        }
         // A new task's media is under the ID the computer gives it, once
         // its first message has made it; from then on its row on home
         // names this screen, as the task names itself.
@@ -274,6 +280,10 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
                 guard let id = try? await newTask.made() else { return }
                 self?.media.agentId = id
                 self?.creating = false
+                if let self {
+                    viewersItem = ViewersBarItem(session: session, target: .agent(id), ground: UIColor(Palette.surface))
+                    showHeader(animated: true)
+                }
                 self?.skillsFollow?.cancel()
                 for await home in await engine.snapshots() {
                     guard let self, !Task.isCancelled else { return }
@@ -433,6 +443,8 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             headerState = state
             updateHeaderStatus()
         }
+        // Left scrolled up: it opens where the reader was.
+        if !previewing { ultra.opensAt = session.scrollPlaces[shownAgentId] }
         if let warm {
             // Read ahead: what it has shows on the first frame.
             session.warm.watch(warm.chat, token: warm.token) { [weak self] snapshot in self?.apply(snapshot) }
@@ -540,6 +552,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             let conversation = conversation
             Task { await conversation.flushDraft() }
         }
+        // Where the reader is, to open on again. One still to open on, its
+        // rows never shown, stays as it was kept.
+        if !previewing, !creating, ultra.opensAt == nil { session.scrollPlaces[shownAgentId] = ultra.place }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -858,7 +873,8 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     /// (`ConversationHeader`); every other conversation's has its name and
     /// Compose.
     private func showHeader(animated: Bool) {
-        ConversationHeader.show(newTask == nil || newWorkPanelGone, title: header, items: mayWrite == true ? composeItems : [], on: navigationItem, animated: animated)
+        let items = (mayWrite == true ? composeItems : []) + (viewersItem.map { [$0] } ?? [])
+        ConversationHeader.show(newTask == nil || newWorkPanelGone, title: header, items: items, on: navigationItem, animated: animated)
     }
 
     /// Nothing typed or picked.
@@ -2078,6 +2094,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             switch outcome {
             case .file(let content):
                 let viewer = WorkspaceFileViewController(session: session, file: file, content: content)
+                navigationController?.pushViewController(viewer, animated: true)
+            case .media(let kind, let bytes):
+                let viewer = WorkspaceFileViewController(session: session, file: file, media: kind, bytes: bytes)
                 navigationController?.pushViewController(viewer, animated: true)
             case .forbidden:
                 Alerts.show(Strings.FileLinks.noAccessTitle, Strings.FileLinks.noAccess, on: self)

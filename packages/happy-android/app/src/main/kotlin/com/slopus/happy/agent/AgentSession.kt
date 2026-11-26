@@ -11,12 +11,15 @@ import com.slopus.happy.conversation.HeldConversations
 import com.slopus.happy.conversation.Mode
 import com.slopus.happy.conversation.ModelPreferences
 import com.slopus.happy.conversation.NewSessionStart
+import com.slopus.happy.conversation.ScrollPlace
 import com.slopus.happy.conversation.UnsentWork
 import com.slopus.happy.data.DiskThread
 import com.slopus.happy.diagnostics.Timing
 import com.slopus.happy.diagnostics.traced
 import com.slopus.happy.documents.DocumentLibrary
 import com.slopus.happy.documents.DocumentStreams
+import com.slopus.happy.viewers.AgentViewersBackend
+import com.slopus.happy.viewers.Viewers
 import com.slopus.happy.feed.AgentFeedRoutes
 import com.slopus.happy.feed.FeedLibrary
 import com.slopus.happy.feed.FeedCovers
@@ -154,6 +157,15 @@ class AgentSession internal constructor(
     private var healthStopped = false
     private var healthClosed = false
     val phase: StateFlow<SyncPhase> = phaseState.asStateFlow()
+    private val drainingState = MutableStateFlow(false)
+    /**
+     * The daemon said it is draining to restart (its hello's `draining`, or
+     * `daemon.draining`): writes are refused until a new process says hello.
+     * Kept through the reconnect in between (iOS's `HomeSnapshot.draining`).
+     */
+    val draining: StateFlow<Boolean> = drainingState.asStateFlow()
+    /** The process the last hello came from: a `daemon.draining` replayed from the one before isn't this one's. */
+    @Volatile private var helloDaemon: String? = null
     /** Home's P0 only; later resource refreshes never keep its title updating. */
     val homeUpdating: StateFlow<Boolean> = phase.map { it == SyncPhase.P0Connecting || it == SyncPhase.P0Live }
         .stateIn(scope, SharingStarted.Eagerly, false)
@@ -360,6 +372,13 @@ class AgentSession internal constructor(
     private val pipelinesAvailability = keptCapability(PIPELINES_AVAILABLE)
     val pipelinesAvailable: StateFlow<Boolean> get() = pipelinesAvailability.available
 
+    /** Whether Settings lists Inference (the agent's accounts): bootstrap health's `capabilities.providerSignIn`, never probed. */
+    private val providerSignInAvailability = keptCapability(PROVIDER_SIGN_IN_AVAILABLE)
+    val providerSignInAvailable: StateFlow<Boolean> get() = providerSignInAvailability.available
+
+    /** The provider accounts' sign-ins (Settings › Inference), made when a page first asks. */
+    val providerAccounts: ProviderAccounts by lazy { ProviderAccounts(AgentProviderSignIns(client), events, scope) }
+
     /** A capability kept in the connection's resources under [resource], so home's row doesn't come and go on each start. */
     private fun keptCapability(resource: String) = CapabilityAvailability(
         probe = null,
@@ -546,6 +565,9 @@ class AgentSession internal constructor(
      * `<connection>.documents/`; their live frames come off this session's stream.
      */
     val documents = DocumentLibrary(client, cacheFile?.let { File(it.parentFile, it.nameWithoutExtension + ".documents") }, scope)
+
+    /** Who else is on the conversations and Surfaces this phone shows. */
+    val viewers = Viewers(scope, AgentViewersBackend(client))
 
     val artifacts = com.slopus.happy.artifacts.ArtifactCatalogFeed(
         scope, fetch = { cursor -> ArtifactClient(client).catalog(cursor) },
@@ -807,6 +829,9 @@ class AgentSession internal constructor(
     /** Each agent's one conversation, for whoever shows or follows it ([HeldConversations]). */
     val conversations = HeldConversations(scope)
 
+    /** Where the reader left each agent's conversation, to open on again; read and kept on the main thread. */
+    val scrollPlaces = HashMap<String, ScrollPlace>()
+
     init {
         scope.coroutineContext[Job]!!.invokeOnCompletion { stopHealth(closing = true) }
         scope.coroutineContext[Job]?.invokeOnCompletion { chatStarting.value = false }
@@ -1064,6 +1089,7 @@ class AgentSession internal constructor(
         client.noteHealth(bootstrap.health ?: JsonObject(emptyMap()))
         pluginsAvailability.noteHealth(info.plugins)
         pipelinesAvailability.noteHealth(info.pipelines)
+        providerSignInAvailability.noteHealth(info.providerSignIn)
         avatarHash = info.thumbhash?.takeIf { it != known?.thumbhash || known.avatarFile == null }
         if (known != null) {
             val hasNode = bootstrap.config?.get("node") is JsonObject
@@ -1108,16 +1134,23 @@ class AgentSession internal constructor(
                         documents.frame(frame.event, frame.data)
                         continue
                     }
+                    if (frame.event == Viewers.FRAME) {
+                        viewers.frame(frame.data)
+                        continue
+                    }
                     val event = frame.toAgentEvent() ?: continue
                     if (event.type == AgentEvent.HELLO) {
                         Timing.mark("link.hello")
                         documents.streams.opened(event.data)
                         feedLibrary.hello()
                         val wasVerified = phaseState.value == SyncPhase.Verified
+                        val hello = AgentHello.of(event)
+                        helloDaemon = hello.daemonId
+                        drainingState.value = hello.draining
                         statusState.value = AgentLinkStatus.Connected
                         phaseState.value = SyncPhase.P0Live
+                        viewers.opened(event.data.string("streamId"))
                         snapshot.await()
-                        val hello = AgentHello.of(event)
                         if (hello.gap && (resumed || wasVerified)) readSnapshot()
                         resumeAllowed = true
                         phaseState.value = SyncPhase.Verified
@@ -1136,6 +1169,10 @@ class AgentSession internal constructor(
                         }
                         onConnected()
                     } else {
+                        if (event.type == "daemon.draining" && event.data["draining"]?.toString() != "false") {
+                            val from = event.data.string("daemonId")
+                            if (from == null || helloDaemon == null || from == helloDaemon) drainingState.value = true
+                        }
                         snapshot.await()
                         if (event.type == "config.updated") bootstrapConfig = null
                         if (event.type == "git.updated") {
@@ -1155,6 +1192,7 @@ class AgentSession internal constructor(
         } finally {
             secondary?.cancel()
             documents.closed()
+            viewers.closed()
             feedLibrary.disconnected()
             stream.close()
         }
@@ -1409,6 +1447,8 @@ class AgentSession internal constructor(
     private companion object {
         /** Where the connection keeps whether it has pipelines. */
         const val PIPELINES_AVAILABLE = "pipelines-available"
+        /** Where the connection keeps whether its accounts sign in here. */
+        const val PROVIDER_SIGN_IN_AVAILABLE = "provider-sign-in-available"
 
         /** Surface events that come together read the snapshot once. */
         const val SNAPSHOT_COALESCE = 300L
