@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
@@ -12,7 +13,6 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.RemoteException
-import android.os.Build
 import android.webkit.WebView
 import com.slopus.happy.chat.markdown.MAX_MATH_SOURCE
 import com.slopus.happy.chat.markdown.MarkdownMath
@@ -58,7 +58,11 @@ class MathWorkerService : Service() {
                 val report: (MathIncident) -> Unit = { failure = it.failure }
                 val output = if (request == BOOT) {
                     mathBoundary(MathStage.Bootstrap, report) {
-                        if (engine != null) return@mathBoundary "ready"
+                        engine?.let { previous ->
+                            if (!forceWebView || previous.backend == MathBackend.WebView) return@mathBoundary "ready"
+                            engine = null
+                            previous.close()
+                        }
                         val opened = if (forceWebView) OfflineMathWebView(applicationContext) else FallbackFormulaSession(
                             primary = { AndroidFormulaSession.connect(applicationContext) },
                             fallback = { OfflineMathWebView(applicationContext) },

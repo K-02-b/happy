@@ -85,7 +85,8 @@ internal object MathDiagnostics {
     fun summary(context: Context): String {
         val preferences = prefs(context)
         val version = BuildConfig.VERSION_NAME.takeIf { it.matches(Regex("[0-9.]{1,24}")) } ?: "unknown"
-        val commit = BuildConfig.BUILD_COMMIT_SHA.takeIf { it.matches(Regex("[a-f0-9]{40}")) }?.take(12) ?: "unknown"
+        val buildCommit: String? = BuildConfig.BUILD_COMMIT_SHA
+        val commit = buildCommit?.takeIf { it.matches(Regex("[a-f0-9]{40}")) }?.take(12) ?: "unknown"
         val test = preferences.getString(LAST_TEST, null)?.takeIf { it == RUNNING || it in (0..CASE_COUNT).map { count -> "$count/$CASE_COUNT" } }
         val stage = MathStage.entries.firstOrNull { it.name == preferences.getString(TEST_STAGE, null) }
         return buildString {
