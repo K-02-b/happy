@@ -3,6 +3,7 @@ package com.slopus.happy.ui.voice
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.slopus.happy.speech.SpeechSettings
@@ -29,8 +30,8 @@ class SpeechSettingsLayoutTest {
         }
         val url = rule.node("speech.url").bounds
         val token = rule.node("speech.token").bounds
-        // Unconstrained ItemGroup alone: 4 dp outside the card plus its 16 dp content inset.
-        assertDp("side insets: 16 dp inside the settings card's keyline", 20, url.left)
+        // ItemGroup: 4 + 12 dp outer insets, a one-pixel border, and 16 dp of form padding.
+        assertDp("side insets", (32f + 1f / 3f).dp, url.left)
         assertDp("both fields start on that inset", url.left, token.left)
         assertDp("same measure", url.width, token.width)
         rule.node("speech.save").assertIsDisplayed()
