@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="math_diagnostics_title">公式算繪診斷</string>
+    <string name="math_diagnostics_help">自我測試只會離線執行內建範例，不會讀取聊天或傳送報告。每次重新啟動 App 時，聊天公式算繪預設關閉。</string>
+    <string name="math_diagnostics_trial">試用聊天公式算繪</string>
+    <string name="math_diagnostics_copy">複製診斷</string>
+    <string name="math_diagnostics_run">執行離線測試</string>
+</resources>

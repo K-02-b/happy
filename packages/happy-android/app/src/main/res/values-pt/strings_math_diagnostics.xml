@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="math_diagnostics_title">Diagnóstico de fórmulas</string>
+    <string name="math_diagnostics_help">O teste usa exemplos integrados sem conexão. Não lê suas conversas nem envia relatórios. A exibição de fórmulas nas conversas fica desativada sempre que o app é reiniciado.</string>
+    <string name="math_diagnostics_trial">Testar fórmulas nas conversas</string>
+    <string name="math_diagnostics_copy">Copiar diagnóstico</string>
+    <string name="math_diagnostics_run">Executar teste offline</string>
+</resources>

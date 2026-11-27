@@ -317,15 +317,15 @@ private fun LinkButtons(links: List<MarkdownSpan>) {
 internal fun SpansText(spans: List<MarkdownSpan>, style: TextStyle, color: Color, modifier: Modifier = Modifier, onLayout: ((TextLayoutResult) -> Unit)? = null) {
     val links = LocalMarkdownLinks.current
     val formulas = remember(spans) { spans.mapNotNull { it.math } }
-    val shapes = rememberMath(formulas)
+    val shapes = rememberMath(formulas, color)
     val layout = remember { mutableStateOf<TextLayoutResult?>(null) }
     val maxWidth = if (shapes.isEmpty()) 0 else layout.value?.layoutInput?.constraints?.maxWidth ?: 0
     val fontPx = with(LocalDensity.current) { style.fontSize.toPx() }
-    val inline = remember(spans, shapes, maxWidth, fontPx, color) {
+    val inline = remember(spans, shapes, maxWidth, fontPx) {
         if (shapes.isEmpty()) emptyMap() else buildMap {
             spans.forEachIndexed { index, span ->
                 val shape = shapes[span.math] ?: return@forEachIndexed
-                if (shape.widthEm * fontPx <= maxWidth) put(mathId(index), inlineMath(shape, color))
+                if (shape.widthEm * fontPx <= maxWidth) put(mathId(index), inlineMath(shape))
             }
         }
     }

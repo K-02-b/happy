@@ -463,7 +463,7 @@ fun aboutSection(about: AboutInfo, actions: AboutActions) = SettingsSection(
             chevron = false,
             onClick = actions.onVersion,
         ),
-    ),
+    ) + listOfNotNull(mathDiagnosticsEntry()),
     footer = stringResource(R.string.settings_about_footer),
 )
 

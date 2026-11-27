@@ -1,13 +1,15 @@
 package com.slopus.happy.ui.chat
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.RectF
+import android.util.LruCache
 import com.caverock.androidsvg.RenderOptions
 import com.caverock.androidsvg.SVG
 import com.slopus.happy.chat.markdown.MAX_MATH_SOURCE
 import com.slopus.happy.chat.markdown.MarkdownMath
 import java.util.Locale
+import kotlin.math.ceil
 import org.mozilla.javascript.Context as JsContext
 import org.mozilla.javascript.ContextFactory
 import org.mozilla.javascript.Function
@@ -16,10 +18,10 @@ import org.mozilla.javascript.Scriptable
 /** Math only: no I/O, user-defined macros, dynamic content or externally named resources. */
 internal object MathTypesetter {
     private const val SVG_UNITS_PER_EM = 1000f
-    private const val CACHE_SIZE = 128
     private const val MAX_SVG_SIZE = 192_000
-    private class BudgetExceeded : RuntimeException()
-    private val runtime = object : ContextFactory() {
+    private const val CACHE_BYTES = 4 * 1024 * 1024
+    internal const val MAX_BITMAP_PIXELS = 256 * 1024
+    private class Runtime : ContextFactory() {
         private var remaining = 0
 
         override fun makeContext(): JsContext = super.makeContext().apply {
@@ -31,7 +33,7 @@ internal object MathTypesetter {
 
         override fun observeInstructionCount(cx: JsContext, instructions: Int) {
             remaining -= instructions
-            if (remaining < 0) throw BudgetExceeded()
+            if (remaining < 0) throw MathBudgetExceeded()
         }
 
         fun <T> run(budget: Int, script: (JsContext) -> T): T {
@@ -39,56 +41,79 @@ internal object MathTypesetter {
             return call { script(it) }
         }
     }
-    private data class Engine(val scope: Scriptable, val render: Function)
+    private data class Engine(val runtime: Runtime, val scope: Scriptable, val render: Function)
+    // Do not reference Rhino until guarded initialization. A partially initialized engine is never reused.
     private var engine: Engine? = null
-    private data class Key(val latex: String, val display: Boolean)
-    private val cache = object : LinkedHashMap<Key, Shape?>(CACHE_SIZE, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Shape?>?) = size > CACHE_SIZE
+    private var initFailure: MathIncident? = null
+    private data class Key(val latex: String, val display: Boolean, val ink: Int)
+    private val cache = object : LruCache<Key, Image>(CACHE_BYTES) {
+        override fun sizeOf(key: Key, value: Image) = value.bitmap.allocationByteCount
+    }
+    private val refused = object : LinkedHashMap<Key, MathIncident?>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, MathIncident?>?) = size > 32
     }
 
-    internal class Shape(private val svg: SVG) {
-        val widthEm = svg.documentViewBox.width() / SVG_UNITS_PER_EM
-        val heightEm = svg.documentViewBox.height() / SVG_UNITS_PER_EM
+    internal data class Image(val bitmap: Bitmap, val widthEm: Float, val heightEm: Float)
 
-        fun draw(canvas: Canvas, scalePx: Float, color: Int) {
-            if (scalePx <= 0f) return
-            val ink = String.format(Locale.ROOT, "#%06x", color and 0xffffff)
-            svg.renderToCanvas(canvas, RenderOptions.create()
-                .viewPort(0f, 0f, scalePx * widthEm, scalePx * heightEm)
-                .css("svg { color: $ink; fill: $ink; }"))
-        }
-    }
-
-    /** Serialize MathJax's document state. Layout and the first asset load happen off the UI thread. */
     @Synchronized
-    fun layout(context: Context, math: MarkdownMath): Shape? {
-        val key = Key(math.latex, math.display)
-        if (cache.containsKey(key)) return cache[key]
-        val shape = if (!allowed(math.latex)) null else try {
-            val ready = engine ?: runtime.run(35_000_000) { cx ->
-                val scope = cx.initSafeStandardObjects()
-                // A .gz suffix is stripped and inflated by aapt during asset packaging.
-                context.assets.open("mathjax/mathjax-es5.gz.bin").use { compressed ->
-                    java.util.zip.GZIPInputStream(compressed).reader(Charsets.UTF_8).use { source ->
-                        cx.evaluateReader(scope, source, "mathjax", 1, null)
+    fun render(context: Context, math: MarkdownMath, ink: Int, onStage: ((MathStage) -> Unit)? = null, report: (MathIncident) -> Unit = {}): Image? {
+        val key = Key(math.latex, math.display, ink)
+        if (onStage == null) cache.get(key)?.let { return it }
+        if (onStage == null && refused.containsKey(key)) {
+            refused[key]?.let(report)
+            return null
+        }
+        if (!allowed(math.latex)) return null
+        initFailure?.let { report(it); return null }
+        var incident: MathIncident? = null
+        fun note(value: MathIncident) { incident = value; report(value) }
+        val image = renderMath(
+            initialize = {
+                engine ?: Runtime().let { runtime ->
+                    runtime.run(35_000_000) { cx ->
+                        val scope = cx.initSafeStandardObjects()
+                        // A terminal .gz suffix is stripped and inflated by aapt.
+                        context.assets.open("mathjax/mathjax-es5.gz.bin").use { compressed ->
+                            java.util.zip.GZIPInputStream(compressed).reader(Charsets.UTF_8).use { source ->
+                                cx.evaluateReader(scope, source, "mathjax", 1, null)
+                            }
+                        }
+                        Engine(runtime, scope, scope.get("typesetMath", scope) as Function).also { engine = it }
                     }
                 }
-                Engine(scope, scope.get("typesetMath", scope) as Function).also { engine = it }
-            }
-            val output = runtime.run(8_000_000) { cx ->
-                JsContext.toString(ready.render.call(cx, ready.scope, ready.scope, arrayOf<Any>(math.latex, math.display)))
-            }
-            if (output.length > MAX_SVG_SIZE) null else {
-                Shape(SVG.getFromString(output)).takeIf { it.widthEm in 0.01f..256f && it.heightEm in 0.01f..32f }
-            }
-        } catch (_: Exception) {
-            null
-        } catch (_: StackOverflowError) {
-            // Malformed input can still exhaust the upstream recursive parser.
-            null
+            },
+            layout = { ready ->
+                ready.runtime.run(8_000_000) { cx ->
+                    JsContext.toString(ready.render.call(cx, ready.scope, ready.scope, arrayOf<Any>(math.latex, math.display)))
+                }.takeIf { it.length <= MAX_SVG_SIZE }
+            },
+            parseSvg = SVG::getFromString,
+            paint = { svg -> paint(svg, ink) },
+            report = ::note,
+            onStage = onStage,
+        )
+        if (image != null) cache.put(key, image) else {
+            if (incident?.stage == MathStage.Init) initFailure = incident
+            if (incident?.stage == MathStage.Layout && incident?.failure == MathFailure.Budget) engine = null
+            refused[key] = incident
         }
-        cache[key] = shape
-        return shape
+        return image
+    }
+
+    private fun paint(svg: SVG, color: Int): Image? {
+        val widthEm = svg.documentViewBox.width() / SVG_UNITS_PER_EM
+        val heightEm = svg.documentViewBox.height() / SVG_UNITS_PER_EM
+        if (widthEm !in 0.01f..256f || heightEm !in 0.01f..32f) return null
+        val scale = minOf(64f, 1024f / widthEm, 512f / heightEm)
+        val width = ceil(widthEm * scale).toInt()
+        val height = ceil(heightEm * scale).toInt()
+        if (width * height > MAX_BITMAP_PIXELS) return null
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val ink = String.format(Locale.ROOT, "#%06x", color and 0xffffff)
+        svg.renderToCanvas(Canvas(bitmap), RenderOptions.create()
+            .viewPort(0f, 0f, widthEm * scale, heightEm * scale)
+            .css("svg { color: $ink; fill: $ink; }"))
+        return Image(bitmap, widthEm, heightEm)
     }
 
     private val words = Regex("""[a-zA-Z]+""")

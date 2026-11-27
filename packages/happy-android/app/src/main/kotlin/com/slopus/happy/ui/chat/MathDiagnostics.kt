@@ -1,0 +1,128 @@
+package com.slopus.happy.ui.chat
+
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
+import android.content.Context
+import android.graphics.Color
+import android.os.Build
+import android.os.Process
+import com.slopus.happy.BuildConfig
+import com.slopus.happy.chat.markdown.MarkdownBlock
+import com.slopus.happy.chat.markdown.parseMarkdown
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlin.coroutines.coroutineContext
+
+/** Manual, local troubleshooting; never an input log, crash trace or analytics event. */
+internal object MathDiagnostics {
+    val dev get() = BuildConfig.BUILD_TYPE == "debug"
+    private val trial = MutableStateFlow(false)
+    val enabled = trial.asStateFlow()
+    /** Intentionally not saved: a process restarted after a crash starts with the original text. */
+    fun tryLiveRendering(enabled: Boolean) { trial.value = enabled }
+
+    private enum class Exit { JavaCrash, NativeCrash, Unresponsive, LowMemory, InitFailure, Signal, Other, Unavailable }
+    private const val LAST_FAILURE = "failure"
+    private const val LAST_TEST = "self_test"
+    private const val TEST_STAGE = "self_test_stage"
+    private const val RUNNING = "running"
+    internal const val CASE_COUNT = 4
+    private fun prefs(context: Context) = context.getSharedPreferences("math_render_diagnostics", Context.MODE_PRIVATE)
+
+    fun record(context: Context, incident: MathIncident) {
+        if (!dev) return
+        val value = listOfNotNull(incident.stage.name, incident.failure.name, incident.frame?.name).joinToString("/")
+        val preferences = prefs(context)
+        if (preferences.getString(LAST_FAILURE, null) != value) preferences.edit().putString(LAST_FAILURE, value).apply()
+    }
+
+    /** Stored records are parsed against finite sets again before display/export. */
+    internal fun safeFailure(value: String?): String? {
+        val parts = value?.takeIf { it.length <= 80 }?.split('/') ?: return null
+        if (parts.size !in 2..3 || MathStage.entries.none { it.name == parts[0] } || MathFailure.entries.none { it.name == parts[1] }) return null
+        if (parts.size == 3 && MathFrame.entries.none { it.name == parts[2] }) return null
+        return parts.joinToString("/")
+    }
+
+    fun summary(context: Context): String {
+        val preferences = prefs(context)
+        val version = BuildConfig.VERSION_NAME.takeIf { it.matches(Regex("[0-9.]{1,24}")) } ?: "unknown"
+        val commit = BuildConfig.BUILD_COMMIT_SHA?.takeIf { it.matches(Regex("[a-f0-9]{40}")) }?.take(12) ?: "unknown"
+        val test = preferences.getString(LAST_TEST, null)?.takeIf { it == RUNNING || it in (0..CASE_COUNT).map { count -> "$count/$CASE_COUNT" } }
+        val stage = MathStage.entries.firstOrNull { it.name == preferences.getString(TEST_STAGE, null) }
+        return buildString {
+            appendLine("Happy Math diagnostics")
+            appendLine("Build: $version (${BuildConfig.VERSION_CODE}) / $commit")
+            appendLine("Android API: ${Build.VERSION.SDK_INT}")
+            appendLine("Live rendering: ${if (enabled.value) "on" else "off"}")
+            appendLine("Recent main process failure (any cause): ${previousExit(context).name}")
+            appendLine("Offline self-test: ${if (test == RUNNING) "interrupted" else test ?: "not run"}")
+            if (test == RUNNING && stage != null) appendLine("Interrupted self-test stage: ${stage.name}")
+            append("Last renderer fallback: ${safeFailure(preferences.getString(LAST_FAILURE, null)) ?: "none"}")
+        }
+    }
+
+    private fun previousExit(context: Context): Exit {
+        if (Build.VERSION.SDK_INT < 30) return Exit.Unavailable
+        return try {
+            val manager = context.getSystemService(ActivityManager::class.java) ?: return Exit.Unavailable
+            manager.getHistoricalProcessExitReasons(context.packageName, 0, 6).firstNotNullOfOrNull { info ->
+                if (info.processName != context.packageName || info.pid == Process.myPid() ||
+                    System.currentTimeMillis() - info.timestamp !in 0..86_400_000L) return@firstNotNullOfOrNull null
+                when (info.reason) {
+                    ApplicationExitInfo.REASON_CRASH -> Exit.JavaCrash
+                    ApplicationExitInfo.REASON_CRASH_NATIVE -> Exit.NativeCrash
+                    ApplicationExitInfo.REASON_ANR -> Exit.Unresponsive
+                    ApplicationExitInfo.REASON_LOW_MEMORY -> Exit.LowMemory
+                    ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> Exit.InitFailure
+                    ApplicationExitInfo.REASON_SIGNALED -> Exit.Signal
+                    else -> null // Updates, force stops and other administrative exits are not failures.
+                }
+            } ?: Exit.Other
+        } catch (_: RuntimeException) {
+            Exit.Unavailable
+        }
+    }
+
+    internal val sample = """
+        Four formula examples.
+
+        1. Inline: ${'$'}\binom{3}{2}=3${'$'}.
+        2. Inline: \(\binom{3}{2}=3\).
+
+        3. Display:
+
+        ${'$'}${'$'}
+        \frac{3\times 2}{2}-1=2
+        ${'$'}${'$'}
+
+        4. Display:
+
+        \[
+        \frac{3\times 2}{2}-1=2
+        \]
+
+        End of sample.
+    """.trimIndent()
+
+    /** Explicitly requested on a worker thread. Save the marker before touching the engine. */
+    suspend fun runSelfTest(context: Context) {
+        val preferences = prefs(context)
+        preferences.edit().putString(LAST_TEST, RUNNING).remove(TEST_STAGE).remove(LAST_FAILURE).commit()
+        val cases = parseMarkdown(sample).flatMap { block ->
+            when (block) {
+                is MarkdownBlock.NumberedList -> block.items.flatMap { item -> item.spans.mapNotNull { it.math } }
+                is MarkdownBlock.Math -> listOf(block.formula)
+                else -> emptyList()
+            }
+        }
+        val passed = cases.take(CASE_COUNT).count { math ->
+            coroutineContext.ensureActive()
+            MathTypesetter.render(context, math, Color.BLACK, onStage = { stage ->
+                preferences.edit().putString(TEST_STAGE, stage.name).commit()
+            }) { record(context, it) } != null
+        }
+        preferences.edit().putString(LAST_TEST, "$passed/$CASE_COUNT").remove(TEST_STAGE).commit()
+    }
+}

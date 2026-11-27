@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="math_diagnostics_title">Diagnòstic de fórmules</string>
+    <string name="math_diagnostics_help">La prova utilitza exemples integrats sense connexió. No llegeix els teus xats ni envia cap informe. Cada cop que es reinicia l’aplicació, la visualització de fórmules queda desactivada.</string>
+    <string name="math_diagnostics_trial">Prova la visualització de fórmules al xat</string>
+    <string name="math_diagnostics_copy">Copia el diagnòstic</string>
+    <string name="math_diagnostics_run">Fes la prova sense connexió</string>
+</resources>

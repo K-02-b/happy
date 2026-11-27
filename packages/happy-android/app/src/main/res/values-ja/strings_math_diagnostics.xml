@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="math_diagnostics_title">数式表示の診断</string>
+    <string name="math_diagnostics_help">内蔵サンプルをオフラインでテストします。チャットの読み取りやレポートの送信は行いません。アプリを再起動するたびに、チャットでの数式表示はオフになります。</string>
+    <string name="math_diagnostics_trial">チャットで数式表示を試す</string>
+    <string name="math_diagnostics_copy">診断結果をコピー</string>
+    <string name="math_diagnostics_run">オフラインテストを実行</string>
+</resources>

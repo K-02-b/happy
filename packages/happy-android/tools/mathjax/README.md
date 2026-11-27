@@ -29,3 +29,16 @@ The v4 output is transpiled for Rhino 1.9.2's interpreter (class syntax is
 not supported there). Android builds consume the asset as-is and do not
 invoke Node. Update the asset and third-party notices together when changing
 dependencies. The notice shipped with the asset links the exact MPL source.
+
+## Debug build diagnostics
+
+In Settings, near Version, open **Math rendering diagnostics**. Debug builds
+show the source until **Try live math rendering** is enabled; this opt-in
+resets on every new process so a restart can recover a restored chat. Release
+and preview builds still render by default. **Run offline test** renders four
+built-in examples through the same bounded worker-side renderer without
+enabling chat renderings. **Copy diagnostics** copies only the build, Android
+API, opt-in state, self-test count or interrupted stage, and the last safe
+renderer failure category. On Android 11 and later it may also include a
+recent system exit category for the main process (from any cause). It never
+reads a crash trace or includes message contents, links or formula source.
