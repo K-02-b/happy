@@ -1,6 +1,5 @@
 package com.slopus.happy.ui.chat
 
-import java.util.ServiceConfigurationError
 import kotlin.coroutines.cancellation.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -11,21 +10,17 @@ import org.junit.Test
 class MathRenderBoundaryTest {
     @Test fun failureAtEachStageReturnsSourceFallbackAndOnlyOneIncident() {
         val cases = listOf(
-            Triple(MathStage.Init, NoClassDefFoundError("input must not leak"), MathFailure.Linkage),
-            Triple(MathStage.Init, ServiceConfigurationError("input must not leak"), MathFailure.Service),
-            Triple(MathStage.Layout, MathBudgetExceeded(), MathFailure.Budget),
             Triple(MathStage.Svg, IllegalStateException("input must not leak"), MathFailure.Exception),
             Triple(MathStage.Paint, NoSuchMethodError("input must not leak"), MathFailure.Linkage),
             Triple(MathStage.Paint, StackOverflowError(), MathFailure.Stack),
         )
-        val stages = MathStage.entries
+        val stages = listOf(MathStage.Svg, MathStage.Paint)
         for ((failureStage, error, category) in cases) {
             fun stage(current: MathStage) { if (current == failureStage) throw error }
             val incidents = mutableListOf<MathIncident>()
             val visited = mutableListOf<MathStage>()
-            val result = renderMath(
-                initialize = { stage(MathStage.Init); Any() },
-                layout = { stage(MathStage.Layout); "svg" },
+            val result = paintMath(
+                xml = "svg",
                 parseSvg = { stage(MathStage.Svg); Any() },
                 paint = { stage(MathStage.Paint); Any() },
                 report = { incidents += it },
@@ -33,7 +28,7 @@ class MathRenderBoundaryTest {
             )
             assertNull(result)
             assertEquals(listOf(MathIncident(failureStage, category)), incidents)
-            assertEquals(stages.take(failureStage.ordinal + 1), visited)
+            assertEquals(stages.take(stages.indexOf(failureStage) + 1), visited)
         }
     }
 
@@ -51,12 +46,12 @@ class MathRenderBoundaryTest {
         val e = NoSuchMethodError("private input and URL").apply {
             stackTrace = arrayOf(
                 StackTraceElement("sensitive.function", "private", "private", 7),
-                StackTraceElement("org.mozilla.javascript.Context", "evaluateReader", "ignored", 5),
+                StackTraceElement("androidx.javascriptengine.JavaScriptIsolate", "evaluateJavaScriptAsync", "ignored", 5),
             )
         }
-        assertEquals(MathIncident(MathStage.Init, MathFailure.Linkage, MathFrame.RhinoEvaluate), mathIncident(MathStage.Init, MathFailure.Linkage, e))
+        assertEquals(MathIncident(MathStage.Connect, MathFailure.Linkage, MathFrame.SandboxEvaluate), mathIncident(MathStage.Connect, MathFailure.Linkage, e))
         assertNull(MathDiagnostics.safeFailure("Init/Linkage/private input and URL"))
         assertNull(MathDiagnostics.safeFailure("Init\nBuild/Linkage"))
-        assertEquals("Init/Linkage/RhinoEvaluate", MathDiagnostics.safeFailure("Init/Linkage/RhinoEvaluate"))
+        assertEquals("Connect/Linkage/SandboxEvaluate", MathDiagnostics.safeFailure("Connect/Linkage/SandboxEvaluate"))
     }
 }

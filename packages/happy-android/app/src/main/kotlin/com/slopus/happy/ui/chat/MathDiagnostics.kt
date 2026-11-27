@@ -28,7 +28,7 @@ internal object MathDiagnostics {
     private const val TEST_STAGE = "self_test_stage"
     private const val RUNNING = "running"
     internal const val CASE_COUNT = 4
-    private fun prefs(context: Context) = context.getSharedPreferences("math_render_diagnostics", Context.MODE_PRIVATE)
+    private fun prefs(context: Context) = context.getSharedPreferences("math_render_diagnostics_v${BuildConfig.VERSION_CODE}", Context.MODE_PRIVATE)
 
     fun record(context: Context, incident: MathIncident) {
         if (!dev) return
@@ -56,7 +56,7 @@ internal object MathDiagnostics {
             appendLine("Build: $version (${BuildConfig.VERSION_CODE}) / $commit")
             appendLine("Android API: ${Build.VERSION.SDK_INT}")
             appendLine("Live rendering: ${if (enabled.value) "on" else "off"}")
-            appendLine("Recent main process failure (any cause): ${previousExit(context).name}")
+            appendLine("Recent main process failure (any cause or build): ${previousExit(context).name}")
             appendLine("Offline self-test: ${if (test == RUNNING) "interrupted" else test ?: "not run"}")
             if (test == RUNNING && stage != null) appendLine("Interrupted self-test stage: ${stage.name}")
             append("Last renderer fallback: ${safeFailure(preferences.getString(LAST_FAILURE, null)) ?: "none"}")
@@ -107,7 +107,7 @@ internal object MathDiagnostics {
     """.trimIndent()
 
     /** Explicitly requested on a worker thread. Save the marker before touching the engine. */
-    suspend fun runSelfTest(context: Context) {
+    suspend fun runSelfTest(context: Context, typesetter: MathTypesetter? = null) {
         val preferences = prefs(context)
         preferences.edit().putString(LAST_TEST, RUNNING).remove(TEST_STAGE).remove(LAST_FAILURE).commit()
         val cases = parseMarkdown(sample).flatMap { block ->
@@ -119,7 +119,7 @@ internal object MathDiagnostics {
         }
         val passed = cases.take(CASE_COUNT).count { math ->
             coroutineContext.ensureActive()
-            MathTypesetter.render(context, math, Color.BLACK, onStage = { stage ->
+            (typesetter ?: MathTypesetter.shared(context)).render(math, Color.BLACK, onStage = { stage ->
                 preferences.edit().putString(TEST_STAGE, stage.name).commit()
             }) { record(context, it) } != null
         }

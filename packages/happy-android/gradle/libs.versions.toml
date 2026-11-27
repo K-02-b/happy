@@ -26,7 +26,7 @@ bouncycastle = "1.86"
 camerax = "1.6.2"
 play-review = "2.0.2"
 zxing = "3.5.4"
-rhino = "1.9.2"
+javascriptengine = "1.1.1"
 androidsvg = "1.4"
 # slopus/tailcat-kotlin at a pinned commit plus tools/tailcat/patches, built into vendor/maven by tools/tailcat/build.sh.
 tailcat = "0.1.0-705a868-p2"
@@ -49,7 +49,7 @@ profileinstaller = "1.4.1"
 recyclerview = "1.4.0"
 
 [libraries]
-rhino = { module = "org.mozilla:rhino", version.ref = "rhino" }
+androidx-javascriptengine = { module = "androidx.javascriptengine:javascriptengine", version.ref = "javascriptengine" }
 androidsvg = { module = "com.caverock:androidsvg", version.ref = "androidsvg" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "core-ktx" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }

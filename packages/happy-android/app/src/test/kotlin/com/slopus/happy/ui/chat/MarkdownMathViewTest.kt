@@ -4,6 +4,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -24,6 +26,7 @@ import com.slopus.happy.ui.conversation.ConversationRowActions
 import com.slopus.happy.ui.conversation.ConversationRowView
 import com.slopus.happy.ui.settings.MathDiagnosticsDialog
 import com.slopus.happy.ui.setHappyContent
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -42,11 +45,26 @@ class MarkdownMathViewTest {
     @get:Rule val rule = createComposeRule()
     @After fun resetTrial() = MathDiagnostics.tryLiveRendering(false)
 
+    // AndroidX's service runs only on Android. Test downstream Compose/AndroidSVG with known geometry.
+    private val typesetter = MathTypesetter(MathSandbox(connect = {
+        object : FormulaSession {
+            override suspend fun bootstrap() = true
+            override suspend fun svg(math: MarkdownMath) = if (math.latex == "\\frac{1}") null else {
+                val w = if (math.latex.length > 64) 30_000 else 1_600
+                """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $w 2200"><path d="M0 0H$w V1700H0Z"/></svg>"""
+            }
+            override fun close() = Unit
+        }
+    }, elapsedMillis = { 0L }))
+
+    private fun show(dark: Boolean = false, renderer: MathTypesetter = typesetter, content: @Composable () -> Unit) =
+        rule.setHappyContent(dark) { CompositionLocalProvider(LocalMathTypesetter provides renderer, content = content) }
+
     @Test fun mathInProseAndDisplayKeepsAccessibleSourceAndCode() {
         MathDiagnostics.tryLiveRendering(true)
         val display = "\\[\\begin{pmatrix}1 & 2 \\\\ 3 & 4\\end{pmatrix}\\]"
         val blocks = parseMarkdown("Before \\(\\frac{1}{2}\\) after.\n$display\n`\$x\$`")
-        rule.setHappyContent(dark = true) { Box(Modifier.width(300.dp)) { MarkdownView(blocks) } }
+        show(dark = true) { Box(Modifier.width(300.dp)) { MarkdownView(blocks) } }
         rule.waitUntil(10_000) {
             rule.onAllNodesWithTag(MarkdownTags.MATH_INLINE, useUnmergedTree = true).fetchSemanticsNodes().size == 1 &&
                 rule.onAllNodesWithTag(MarkdownTags.MATH_DISPLAY).fetchSemanticsNodes().size == 1
@@ -62,34 +80,33 @@ class MarkdownMathViewTest {
         MathDiagnostics.tryLiveRendering(true)
         val malformed = "\\[\\frac{1}\\]"
         val wide = "\\(" + "a+".repeat(32) + "a\\)"
-        rule.setHappyContent { Box(Modifier.width(150.dp)) { MarkdownView(parseMarkdown("$malformed\n$wide")) } }
+        show { Box(Modifier.width(150.dp)) { MarkdownView(parseMarkdown("$malformed\n$wide")) } }
         rule.onNodeWithText(malformed).assertExists()
         rule.onNodeWithText(wide).assertExists()
         rule.onNodeWithTag(MarkdownTags.MATH_INLINE, useUnmergedTree = true).assertDoesNotExist()
     }
 
-    @Test fun rendererPaintsMathematicsWithThemeInkAndRejectsNonMath() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
+    @Test fun workerPaintUsesThemeInkAndRejectsNonMath() = runBlocking {
         for (latex in listOf(
             "\\frac{x^2}{1+x}", "\\sum_{i=1}^n i", "\\begin{aligned}x &= 2 \\\\ y &= 3\\end{aligned}",
             "\\begin{bmatrix}1 & 2 \\\\ 3 & 4\\end{bmatrix}", "\\begin{cases}x & x>0 \\\\ 0 & x\\leq 0\\end{cases}",
         )) {
             val formula = MarkdownMath(latex, latex, display = true)
-            val image = MathTypesetter.render(context, formula, android.graphics.Color.GREEN)
+            val image = typesetter.render(formula, android.graphics.Color.GREEN)
             assertNotNull(latex, image)
             val bitmap = checkNotNull(image).bitmap
             assertTrue(bitmap.width * bitmap.height <= MathTypesetter.MAX_BITMAP_PIXELS)
             assertTrue(latex, (0 until bitmap.width).any { x -> (0 until bitmap.height).any { y -> bitmap.getPixel(x, y) == android.graphics.Color.GREEN } })
         }
         for (latex in listOf("\\includegraphics{a}", "\\input{a}", "\\newcommand{\\x}{1}", "\\begin{unknown}1\\end{unknown}", "\\frac{1")) {
-            assertNull(latex, MathTypesetter.render(context, MarkdownMath(latex, latex, display = true), android.graphics.Color.BLACK))
+            assertNull(latex, typesetter.render(MarkdownMath(latex, latex, display = true), android.graphics.Color.BLACK))
         }
     }
 
     @Test fun exactFourFormulaStructureStartsSafeAndCanBeRetried() {
         MathDiagnostics.tryLiveRendering(false)
         val blocks = parseMarkdown(MathDiagnostics.sample)
-        rule.setHappyContent {
+        show {
             Box(Modifier.width(350.dp)) {
                 ConversationRowView(
                     ConversationRow.Text("math-test", MathDiagnostics.sample, blocks),
@@ -113,7 +130,7 @@ class MarkdownMathViewTest {
 
     @Test fun diagnosticDialogRunsWithoutEnablingChatAndOffersCopy() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        rule.setHappyContent { MathDiagnosticsDialog {} }
+        show { MathDiagnosticsDialog {} }
         val copy = rule.onNodeWithTag("settings.mathDiagnostics.copy")
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("settings.mathDiagnostics.report").fetchSemanticsNodes().size == 1 }
         rule.onNodeWithTag("settings.mathDiagnostics.run").performClick()
@@ -123,5 +140,16 @@ class MarkdownMathViewTest {
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         rule.waitUntil(10_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.contains("Offline self-test: 4/4") == true }
         assertEquals(false, MathDiagnostics.enabled.value)
+    }
+
+    @Test fun sandboxDeathLeavesPlainSourceInCompose() {
+        MathDiagnostics.tryLiveRendering(true)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dead = MathTypesetter(MathSandbox(connect = { throw MathSandboxFailure(MathFailure.WorkerDied) }, elapsedMillis = { 0L }))
+        val source = "\\[x^2\\]"
+        show(renderer = dead) { MarkdownView(parseMarkdown(source)) }
+        rule.waitUntil(10_000) { "Connect/WorkerDied" in MathDiagnostics.summary(context) }
+        rule.onNodeWithText(source).assertExists()
+        rule.onNodeWithTag(MarkdownTags.MATH_DISPLAY).assertDoesNotExist()
     }
 }

@@ -544,7 +544,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
-    implementation(libs.rhino)
+    implementation(libs.androidx.javascriptengine)
     implementation(libs.androidsvg)
     implementation(project(":elevenlabs"))
 

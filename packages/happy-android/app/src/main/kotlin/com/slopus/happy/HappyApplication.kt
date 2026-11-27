@@ -1,6 +1,7 @@
 package com.slopus.happy
 
 import android.app.Application
+import android.os.Build
 import com.slopus.happy.agent.StartupLink
 import com.slopus.happy.data.DiskThread
 import com.slopus.happy.diagnostics.traced
@@ -53,6 +54,11 @@ class HappyApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val process = if (Build.VERSION.SDK_INT >= 28) getProcessName() else {
+            getSystemService(android.app.ActivityManager::class.java)?.runningAppProcesses
+                ?.firstOrNull { it.pid == android.os.Process.myPid() }?.processName
+        }
+        if (process != packageName) return
         if (BuildConfig.DEBUG) DiskThread.watch()
         // Connecting needs neither the graph nor the window: it runs beside them (StartupLink).
         if (StartupLink.forWindow(this)) startupLink.start(this)

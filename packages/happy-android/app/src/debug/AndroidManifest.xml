@@ -25,17 +25,12 @@
                 <data android:scheme="https" android:host="${happyCloudWebHost}" android:path="/join" />
             </intent-filter>
         </activity>
-        <!-- The bundled Gen UI render documents, listed and drawn (ui/genui/GenUiFixturesActivity); its own launcher icon. -->
+        <!-- The bundled Gen UI render documents, accessible by an explicit debug intent. -->
         <activity
             android:name=".ui.genui.GenUiFixturesActivity"
             android:exported="true"
             android:label="Gen UI fixtures"
-            android:taskAffinity="com.slopus.happy.genui.fixtures">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:taskAffinity="com.slopus.happy.genui.fixtures" />
         <!-- A Happy Agent chat's Group tool calls over an in-memory computer (ui/conversation/ToolSectionsFixturesActivity). -->
         <activity
             android:name=".ui.conversation.ToolSectionsFixturesActivity"

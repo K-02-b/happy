@@ -3,6 +3,7 @@ package com.slopus.happy.ui.chat
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.SystemClock
 import android.util.LruCache
 import com.caverock.androidsvg.RenderOptions
 import com.caverock.androidsvg.SVG
@@ -10,94 +11,44 @@ import com.slopus.happy.chat.markdown.MAX_MATH_SOURCE
 import com.slopus.happy.chat.markdown.MarkdownMath
 import java.util.Locale
 import kotlin.math.ceil
-import org.mozilla.javascript.Context as JsContext
-import org.mozilla.javascript.ContextFactory
-import org.mozilla.javascript.Function
-import org.mozilla.javascript.Scriptable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Math only: no I/O, user-defined macros, dynamic content or externally named resources. */
-internal object MathTypesetter {
-    private const val SVG_UNITS_PER_EM = 1000f
-    private const val MAX_SVG_SIZE = 192_000
-    private const val CACHE_BYTES = 4 * 1024 * 1024
-    internal const val MAX_BITMAP_PIXELS = 256 * 1024
-    private class Runtime : ContextFactory() {
-        private var remaining = 0
-
-        override fun makeContext(): JsContext = super.makeContext().apply {
-            languageVersion = JsContext.VERSION_ES6
-            setInterpretedMode(true)
-            setClassShutter { false }
-            instructionObserverThreshold = 10_000
-        }
-
-        override fun observeInstructionCount(cx: JsContext, instructions: Int) {
-            remaining -= instructions
-            if (remaining < 0) throw MathBudgetExceeded()
-        }
-
-        fun <T> run(budget: Int, script: (JsContext) -> T): T {
-            remaining = budget
-            return call { script(it) }
-        }
+internal class MathTypesetter(private val sandbox: MathSandbox) {
+    companion object {
+        private const val SVG_UNITS_PER_EM = 1000f
+        private const val CACHE_BYTES = 4 * 1024 * 1024
+        internal const val MAX_BITMAP_PIXELS = 256 * 1024
+        private var instance: MathTypesetter? = null
+        @Synchronized fun shared(context: Context) = instance ?: forContext(context.applicationContext).also { instance = it }
+        fun forContext(context: Context): MathTypesetter = MathTypesetter(MathSandbox(
+            connect = { MathWorkerSession.connect(context.applicationContext) },
+            elapsedMillis = SystemClock::elapsedRealtime,
+        ))
     }
-    private data class Engine(val runtime: Runtime, val scope: Scriptable, val render: Function)
-    // Do not reference Rhino until guarded initialization. A partially initialized engine is never reused.
-    private var engine: Engine? = null
-    private var initFailure: MathIncident? = null
+    suspend fun close() = sandbox.close()
+    private val renderLock = Mutex()
     private data class Key(val latex: String, val display: Boolean, val ink: Int)
     private val cache = object : LruCache<Key, Image>(CACHE_BYTES) {
         override fun sizeOf(key: Key, value: Image) = value.bitmap.allocationByteCount
     }
-    private val refused = object : LinkedHashMap<Key, MathIncident?>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, MathIncident?>?) = size > 32
-    }
-
     internal data class Image(val bitmap: Bitmap, val widthEm: Float, val heightEm: Float)
 
-    @Synchronized
-    fun render(context: Context, math: MarkdownMath, ink: Int, onStage: ((MathStage) -> Unit)? = null, report: (MathIncident) -> Unit = {}): Image? {
+    suspend fun render(math: MarkdownMath, ink: Int, onStage: ((MathStage) -> Unit)? = null, report: (MathIncident) -> Unit = {}): Image? = renderLock.withLock {
         val key = Key(math.latex, math.display, ink)
-        if (onStage == null) cache.get(key)?.let { return it }
-        if (onStage == null && refused.containsKey(key)) {
-            refused[key]?.let(report)
-            return null
-        }
-        if (!allowed(math.latex)) return null
-        initFailure?.let { report(it); return null }
-        var incident: MathIncident? = null
-        fun note(value: MathIncident) { incident = value; report(value) }
-        val image = renderMath(
-            initialize = {
-                engine ?: Runtime().let { runtime ->
-                    runtime.run(35_000_000) { cx ->
-                        val scope = cx.initSafeStandardObjects()
-                        // A terminal .gz suffix is stripped and inflated by aapt.
-                        context.assets.open("mathjax/mathjax-es5.gz.bin").use { compressed ->
-                            java.util.zip.GZIPInputStream(compressed).reader(Charsets.UTF_8).use { source ->
-                                cx.evaluateReader(scope, source, "mathjax", 1, null)
-                            }
-                        }
-                        Engine(runtime, scope, scope.get("typesetMath", scope) as Function).also { engine = it }
-                    }
-                }
-            },
-            layout = { ready ->
-                ready.runtime.run(8_000_000) { cx ->
-                    JsContext.toString(ready.render.call(cx, ready.scope, ready.scope, arrayOf<Any>(math.latex, math.display)))
-                }.takeIf { it.length <= MAX_SVG_SIZE }
-            },
-            parseSvg = SVG::getFromString,
+        if (onStage == null) cache.get(key)?.let { return@withLock it }
+        if (!allowed(math.latex)) return@withLock null
+        val xml = sandbox.svg(math, onStage, report) ?: return@withLock null
+        val image = paintMath(
+            xml,
+            parseSvg = { SVG.getFromString(it) },
             paint = { svg -> paint(svg, ink) },
-            report = ::note,
+            report = report,
             onStage = onStage,
         )
-        if (image != null) cache.put(key, image) else {
-            if (incident?.stage == MathStage.Init) initFailure = incident
-            if (incident?.stage == MathStage.Layout && incident?.failure == MathFailure.Budget) engine = null
-            refused[key] = incident
-        }
-        return image
+        if (image != null) cache.put(key, image)
+        image
     }
 
     private fun paint(svg: SVG, color: Int): Image? {

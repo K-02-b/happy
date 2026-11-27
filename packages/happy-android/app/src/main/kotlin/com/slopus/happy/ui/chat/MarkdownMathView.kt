@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -36,18 +37,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+/** Injectable on the JVM, where the system's isolated WebView service does not exist. */
+internal val LocalMathTypesetter = staticCompositionLocalOf<MathTypesetter?> { null }
+
 @Composable
 internal fun rememberMath(formulas: List<MarkdownMath>, color: Color): Map<MarkdownMath, MathTypesetter.Image> {
     if (formulas.isEmpty()) return emptyMap()
     if (MathDiagnostics.dev && !MathDiagnostics.enabled.collectAsState().value) return emptyMap()
     val context = LocalContext.current.applicationContext
-    var measured by remember(formulas, context, color) { mutableStateOf(emptyMap<MarkdownMath, MathTypesetter.Image>()) }
-    LaunchedEffect(formulas, context, color) {
+    val typesetter = LocalMathTypesetter.current
+    var measured by remember(formulas, context, color, typesetter) { mutableStateOf(emptyMap<MarkdownMath, MathTypesetter.Image>()) }
+    LaunchedEffect(formulas, context, color, typesetter) {
         measured = withContext(Dispatchers.Default) {
             buildMap {
                 for (math in formulas.distinct().take(MAX_MATH_PER_LINE)) {
                     ensureActive()
-                    MathTypesetter.render(context, math, color.toArgb()) { MathDiagnostics.record(context, it) }?.let { put(math, it) }
+                    (typesetter ?: MathTypesetter.shared(context)).render(math, color.toArgb()) { MathDiagnostics.record(context, it) }?.let { put(math, it) }
                 }
             }
         }

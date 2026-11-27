@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.slopus.happy.R
+import com.slopus.happy.ui.chat.LocalMathTypesetter
 import com.slopus.happy.ui.chat.MathDiagnostics
 import com.slopus.happy.ui.chat.rememberCopyText
 import com.slopus.happy.ui.components.DialogWindowMotion
@@ -53,6 +54,7 @@ internal fun MathDiagnosticsDialog(onClose: () -> Unit) {
     TrackOverlay(true, onClose)
     if (!LocalPageActive.current) return
     val context = LocalContext.current.applicationContext
+    val typesetter = LocalMathTypesetter.current
     val enabled by MathDiagnostics.enabled.collectAsState()
     val copy = rememberCopyText()
     var request by remember { mutableIntStateOf(0) }
@@ -60,7 +62,7 @@ internal fun MathDiagnosticsDialog(onClose: () -> Unit) {
     var report by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(request, enabled) {
         report = withContext(Dispatchers.IO) {
-            if (busy) MathDiagnostics.runSelfTest(context)
+            if (busy) MathDiagnostics.runSelfTest(context, typesetter)
             MathDiagnostics.summary(context)
         }
         busy = false
