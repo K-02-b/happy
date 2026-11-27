@@ -34,8 +34,9 @@ fun rememberHoistedTextFieldState(
     text: String,
     onTextChange: (String) -> Unit,
     placed: (String) -> TextRange? = { null },
+    persist: Boolean = true,
 ): HoistedTextField {
-    val state = rememberTextFieldState(text)
+    val state = if (persist) rememberTextFieldState(text) else remember { TextFieldState(text) }
     // The words both sides last agreed on, so one from outside is told from the field's own running ahead.
     val agreed = remember { arrayOf(state.text.toString()) }
     if (text != agreed[0]) {

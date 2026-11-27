@@ -184,6 +184,7 @@ fun HappyApp(graph: AppGraph, onNavigationReady: (NavHostController) -> Unit = {
                                 onCompose = { go.open(null) { nav.composeConversation(account.id) } },
                                 onComposeWithPicture = { go.open(null) { nav.composeConversation(account.id, attach = true) } },
                                 onSettings = { go.open(MainPanelKey.SETTINGS) { nav.navigate(SettingsRoute()) } },
+                                onSpeechSettings = { go.open(null) { nav.navigate(com.slopus.happy.ui.connection.AgentVoiceRoute(account.id)) } },
                                 onSettingsRow = { row -> go.open(null) { nav.openAgentSettingsRow(account.id, row) } },
                                 onOpenArtifacts = { go.open(MainPanelKey.ARTIFACTS) { nav.navigate(AgentArtifactsRoute(account.id)) } },
                                 onOpenSurface = { go.open(MainPanelKey.surface(it.id)) { nav.openSurface(graph, account.id, it.id) } },

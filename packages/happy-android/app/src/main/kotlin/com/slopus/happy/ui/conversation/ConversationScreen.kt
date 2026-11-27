@@ -260,6 +260,8 @@ fun ConversationScreen(
     place: TranscriptPlace? = null,
     /** Who else is on the chat, at the head of the bar's actions ([com.slopus.happy.ui.viewers.ViewersSlot]). */
     viewers: @Composable () -> Unit = {},
+    speech: com.slopus.happy.ui.voice.ConversationSpeech? = null,
+    storedDraftEmpty: () -> Boolean = { true },
 ) {
     RecomposeProbe.mark(ConversationScreenTags.PROBE_SCREEN)
     val colors = HappyTheme.colors
@@ -268,12 +270,17 @@ fun ConversationScreen(
     val jumpThreshold = with(LocalDensity.current) { ConversationJumpSpec.threshold.toPx() }
     DisposableEffect(place) { onDispose { place?.leave(listState, jumpThreshold) } }
     // The composer's text: this screen's while typing; a draft from elsewhere replaces it.
-    var text by rememberSaveable { mutableStateOf(state.draft) }
+    var typed by rememberSaveable { mutableStateOf(state.draft) }
+    // Ordinary drafts sync to the computer. Transcripts (and edits to them) must
+    // stay here until the person actually presses Send; never save this to a bundle.
+    var speechDraft by remember(speech) { mutableStateOf<String?>(null) }
     var arrivals by rememberSaveable { mutableStateOf(state.draftArrivals) }
     if (state.draftArrivals != arrivals) {
         arrivals = state.draftArrivals
-        text = state.draft
+        typed = state.draft
+        if (typed.isNotEmpty()) speechDraft = null
     }
+    val text = speechDraft ?: typed
     val bubble = userMessageBubblePalette(bubbleColor, colors.dark)
     val workspaceId = state.agent?.workspaceId
     val workspace = remember(actions, workspaceId) { workspaceId?.let { id -> actions.workspace?.invoke(id) } }
@@ -281,13 +288,16 @@ fun ConversationScreen(
     val commands by rememberUpdatedState(state.commands)
     val onCommand by rememberUpdatedState(actions.onCommand)
     val commandSource = remember(state.agent?.id) { ConversationCommands(state.agent?.id, { commands }) { command -> onCommand(command.name, null) } }
+    val onComposerText: (String) -> Unit = {
+        if (speechDraft != null) speechDraft = it.takeUnless(String::isEmpty) else {
+            typed = it
+            actions.onDraftChange(it)
+        }
+    }
     val autocomplete = com.slopus.happy.ui.autocomplete.rememberComposerAutocomplete(
         text,
-        onTextChange = {
-            text = it
-            actions.onDraftChange(it)
-        },
-        source = commandSource,
+        onTextChange = onComposerText,
+        source = commandSource.takeIf { speechDraft == null },
     )
     val legacy = remember(actions) {
         MessageCallbacks(
@@ -309,7 +319,7 @@ fun ConversationScreen(
     val videoLabel = stringResource(R.string.artifact_video)
     val folds = remember(listState) { FoldHold(listState) }
     val videos = rememberVideoOpening(store::video)
-    val rowActions = remember(actions, legacy, pictures, media, store, pictureLabel, videoLabel, asks, folds, videos) {
+    val rowActions = remember(actions, legacy, pictures, media, store, pictureLabel, videoLabel, asks, folds, videos, speech) {
         ConversationRowActions(
             legacy = legacy,
             onRetryFailure = actions.onRetryFailure,
@@ -338,6 +348,7 @@ fun ConversationScreen(
             genUi = actions.genUi,
             onOpenPipelineRun = actions.onOpenPipelineRun,
             onReportUndisplayable = actions.onReportUndisplayable,
+            onRead = speech?.turn?.let { it::read },
         )
     }
     val atNewest by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
@@ -375,10 +386,9 @@ fun ConversationScreen(
     var editing by rememberSaveable { mutableLongStateOf(-1L) }
     val editorAt = if (editing < 0) null else TextRange((editing ushr 32).toInt(), (editing and 0xffffffffL).toInt())
     var returned by remember { mutableStateOf<ComposerReturn?>(null) }
-    val onComposerText: (String) -> Unit = {
-        text = it
-        actions.onDraftChange(it)
-    }
+    val canRecord = roleCanSend && state.loaded && (!state.created || state.canSend) && state.question?.secret == null
+    val canAcceptSpeech by rememberUpdatedState(canRecord && editorAt == null)
+    val currentStoredDraftEmpty by rememberUpdatedState(storedDraftEmpty)
     // A held message lifts over the chat, blurred and veiled behind it above the composer (iOS 8c2a92172).
     val lift = remember { MessageLift() }
     val blur = with(LocalDensity.current) { MessageLiftSpec.blur.toPx() }
@@ -493,6 +503,12 @@ fun ConversationScreen(
                         },
                         actions = {
                             if (state.created) viewers()
+                            speech?.let {
+                                com.slopus.happy.ui.voice.SpeechMic(it, canRecord, text.isEmpty() && currentStoredDraftEmpty()) { words ->
+                                    if (!canAcceptSpeech || typed.isNotEmpty() || speechDraft != null || !currentStoredDraftEmpty()) false
+                                    else { speechDraft = words; true }
+                                }
+                            }
                             ConversationHeaderActions(state, actions, composes = roleCanCompose)
                         },
                         // On the content column, so back and the actions' glyphs sit on the messages' keyline.
@@ -609,6 +625,7 @@ fun ConversationScreen(
                                 text = text,
                                 onTextChange = onComposerText,
                                 onSend = { words, attachments ->
+                                    if (speechDraft != null && !currentStoredDraftEmpty()) return@ConversationComposer false
                                     place?.cancel()
                                     // "/name" and what follows runs that command; its words are never a message. A new chat's
                                     // first skill is its first message, drawn as one while the agent is made (Conversation.send).
@@ -627,11 +644,12 @@ fun ConversationScreen(
                                     answered || actions.onSend(words, attachments)
                                 },
                                 onSendPending = { words, attachments, pending ->
+                                    if (speechDraft != null && !currentStoredDraftEmpty()) return@ConversationComposer false
                                     place?.cancel()
                                     flight.grounded = false
                                     actions.onSendPending(words, attachments, pending)
                                 },
-                                onSent = { text = "" },
+                                onSent = { speechDraft = null; typed = "" },
                                 onStop = actions.onStop,
                                 onModeChange = actions.onModeChange,
                                 // The same centred column as the messages; the bar above stays full width.

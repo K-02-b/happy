@@ -98,6 +98,10 @@ val callAgentId = providers.environmentVariable("HAPPY_CALL_AGENT_V3_ID").orNull
         providers.fileContents(rootProject.layout.projectDirectory.file("local.properties")).asText.orNull?.let { load(it.reader()) }
     }.getProperty("happy.callAgentV3Id")?.takeIf { it.isNotBlank() }
 
+// The fork's Dev APK uses turn-based, user-configured speech. Upstream store/bench
+// variants retain their existing hosted voice unless explicitly built in fork mode.
+val selfHostedSpeech = providers.gradleProperty("happy.selfHostedSpeech").orNull?.let { it.toBooleanStrict() }
+
 // PostHog's public project key (the existing environment variable is retained):
 // :analytics sends its events and asks this install's feature flags with it,
 // from release and preview builds. Without one nothing is sent and every flag is off.
@@ -170,7 +174,8 @@ android {
         // Existing relay voice agent, retained for compatibility with installed clients.
         val voiceAgentId = "agent_6701k211syvvegba4kt7m68nxjmw"
         buildConfigField("String", "ELEVENLABS_AGENT_ID", "\"$voiceAgentId\"")
-        buildConfigField("String", "CALL_AGENT_ID", callAgentId?.let { groovy.json.JsonOutput.toJson(it.trim()) } ?: "null")
+        buildConfigField("boolean", "SELF_HOSTED_SPEECH", (selfHostedSpeech ?: false).toString())
+        buildConfigField("String", "CALL_AGENT_ID", callAgentId?.takeUnless { selfHostedSpeech == true }?.let { groovy.json.JsonOutput.toJson(it.trim()) } ?: "null")
         buildConfigField("String", "BUILD_COMMIT_SHA", buildCommitSha?.let { "\"$it\"" } ?: "null")
         buildConfigField("String", "BUILD_COMMIT_TIMESTAMP", buildCommitTimestamp?.let { "\"$it\"" } ?: "null")
     }
@@ -197,6 +202,7 @@ android {
     buildTypes {
         debug {
             resValue("string", "app_name", "Happy (dev)")
+            buildConfigField("boolean", "SELF_HOSTED_SPEECH", (selfHostedSpeech ?: true).toString())
             // -Phappy.debuggable=false: a debug build ART compiles ahead of time, for
             // frame measurements (research/telegram-chat.md). A debuggable app runs
             // interpreted and reads two to three times slower than it ships.
@@ -331,7 +337,7 @@ tasks.configureEach {
 // CI, which has no secrets, says so with HAPPY_RELEASE_WITHOUT_CALL_AGENT=1.
 // Debug, bench and tests never need it.
 tasks.configureEach {
-    if (name == "preReleaseBuild" || name == "prePreviewBuild") {
+    if (selfHostedSpeech != true && (name == "preReleaseBuild" || name == "prePreviewBuild")) {
         val taskName = if (name == "preReleaseBuild") "release build" else "preview build"
         val agentId = callAgentId?.trim()
         val agentIdValid = agentId != null && Regex("agent_[A-Za-z0-9_]+").matches(agentId)

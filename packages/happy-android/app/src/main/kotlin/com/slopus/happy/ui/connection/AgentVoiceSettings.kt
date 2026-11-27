@@ -215,11 +215,15 @@ fun supportBobaEntry(onClick: () -> Unit) = SettingsEntry(
 
 /** Settings' Voice row: the free time left on this phone. */
 @Composable
-fun agentVoiceEntry(summary: AgentVoiceSummary, onClick: () -> Unit) = SettingsEntry(
+fun agentVoiceEntry(summary: AgentVoiceSummary, onClick: () -> Unit, selfHosted: Boolean = false) = SettingsEntry(
     id = AgentVoiceTags.ROW,
     title = stringResource(R.string.agent_voice_title),
     icon = { SettingsTile(Ionicon.MicOutline, SettingsTiles.orange) },
-    detail = if (summary.minutesLeft > 0) stringResource(R.string.agent_voice_minutes_left, summary.minutesLeft) else stringResource(R.string.agent_voice_used_up),
+    detail = when {
+        selfHosted -> null
+        summary.minutesLeft > 0 -> stringResource(R.string.agent_voice_minutes_left, summary.minutesLeft)
+        else -> stringResource(R.string.agent_voice_used_up)
+    },
     onClick = onClick,
 )
 

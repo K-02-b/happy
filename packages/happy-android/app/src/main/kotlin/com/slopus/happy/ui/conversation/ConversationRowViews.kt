@@ -161,6 +161,7 @@ class ConversationRowActions(
     val onOpenPipelineRun: ((PipelineRunNotice) -> Unit)? = null,
     /** Reports a message that couldn't be shown as a bug; null where nothing reports, and its row has no button. */
     val onReportUndisplayable: ((ConversationRow.Undisplayable) -> Unit)? = null,
+    val onRead: ((String) -> Unit)? = null,
 )
 
 /** Plays the recording [ref] whose tile is [key]: in the viewer, once it can ([VideoOpening]). */
@@ -310,7 +311,7 @@ private fun TextRow(row: ConversationRow.Text, actions: ConversationRowActions, 
     val reveal = rememberTextReveal(row.key, streaming = row.live != null) { row.live?.isFresh() == true }
     val text = live?.text ?: row.text
     val blocks = live?.blocks ?: row.blocks
-    AnswerProse(ProseSource(row.key, ProseKind.Answer, text, blocks), actions.legacy, modifier, reveal, copies = row.copies)
+    AnswerProse(ProseSource(row.key, ProseKind.Answer, text, blocks), actions.legacy, modifier, reveal, copies = row.copies, onRead = actions.onRead)
 }
 
 /**

@@ -289,7 +289,7 @@ fun AgentConnectionSettingsScreen(
                     detail = person.name.takeIf { it.isNotEmpty() },
                     onClick = actions.onProfile,
                 ),
-                agentVoiceEntry(voice, actions.onVoice),
+                agentVoiceEntry(voice, actions.onVoice, selfHosted = com.slopus.happy.BuildConfig.SELF_HOSTED_SPEECH),
                 actions.onDataStorage?.let { open ->
                     SettingsEntry(
                         id = DataStorageTags.ROW,

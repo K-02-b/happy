@@ -1,0 +1,28 @@
+<resources>
+    <string name="speech_help">Use your own HTTPS speech server. In a Happy Agent chat, tap the mic, then tap Stop to transcribe. Edit the local draft before sending. Hold an assistant reply and choose Read aloud. These actions send the recording or selected reply to your server. Clear the URL and save to turn speech off.</string>
+    <string name="speech_url">HTTPS API base URL</string>
+    <string name="speech_stt_model">Transcription model</string>
+    <string name="speech_tts_model">Speech model</string>
+    <string name="speech_voice">Voice ID</string>
+    <string name="speech_token">Dedicated bearer token (optional)</string>
+    <string name="speech_remove_token">Remove saved token</string>
+    <string name="speech_saved">Speech settings saved</string>
+    <string name="speech_not_configured">Speech is not configured</string>
+    <string name="speech_invalid">Enter a valid HTTPS URL, models and voice, and check the token.</string>
+    <string name="speech_empty">No usable speech or text was found.</string>
+    <string name="speech_limit">The recording, text or audio exceeds the limit.</string>
+    <string name="speech_auth">The speech server refused access. Check the dedicated token.</string>
+    <string name="speech_service">The speech server did not return a supported response. Check the API path and models.</string>
+    <string name="speech_network">Could not reach the speech server. Check the network and HTTPS certificate.</string>
+    <string name="speech_mic_error">Could not record. Check microphone permission and try again.</string>
+    <string name="speech_play_error">Could not play the returned audio.</string>
+    <string name="speech_expired">Recording stopped at the limit and was discarded.</string>
+    <string name="speech_draft_changed">The draft is not empty; no speech text was inserted.</string>
+    <string name="speech_storage">Could not access the speech settings safely.</string>
+    <string name="speech_record">Start recording</string>
+    <string name="speech_transcribe">Stop recording and transcribe</string>
+    <string name="speech_cancel_transcribe">Cancel transcription</string>
+    <string name="speech_stop_read">Stop reading aloud</string>
+    <string name="speech_read">Read aloud</string>
+    <string name="speech_mic_granted">Microphone enabled. Tap again to start recording.</string>
+</resources>

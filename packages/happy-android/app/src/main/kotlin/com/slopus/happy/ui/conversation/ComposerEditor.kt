@@ -123,7 +123,7 @@ private fun EditorPage(
 ) {
     val colors = HappyTheme.colors
     val caret = remember { intArrayOf(opened.start) }
-    val (field, typed) = rememberHoistedTextFieldState(text, onTextChange, placed = { TextRange(caret[0].coerceAtMost(it.length)) })
+    val (field, typed) = rememberHoistedTextFieldState(text, onTextChange, placed = { TextRange(caret[0].coerceAtMost(it.length)) }, persist = !com.slopus.happy.BuildConfig.SELF_HOSTED_SPEECH)
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var focused by remember { mutableStateOf(false) }

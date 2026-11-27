@@ -71,7 +71,7 @@ object CallAgent {
      * the tools, so an older agent's ID (`HAPPY_CALL_AGENT_ID`, v2's) never reaches this
      * code. Without it every call ends as [CallProblem.NotSetUp].
      */
-    val hostedAgentId: String? = id(com.slopus.happy.BuildConfig.CALL_AGENT_ID)
+    val hostedAgentId: String? = if (com.slopus.happy.BuildConfig.SELF_HOSTED_SPEECH) null else id(com.slopus.happy.BuildConfig.CALL_AGENT_ID)
 
     /** An ElevenLabs agent ID, or null for anything else. */
     fun id(value: String?): String? = value?.trim()?.takeIf { text ->

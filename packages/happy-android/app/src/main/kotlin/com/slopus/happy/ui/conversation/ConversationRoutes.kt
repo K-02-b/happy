@@ -510,6 +510,11 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
         session.catalog.map { ChatAddress.of(it, conversation.agentId).chiefOfStaff }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(false)
     val roleCanSend = permissions.allows(if (chief) Permission.BOTS_MANAGE else Permission.CONTENT_WRITE)
+    val speech = if (com.slopus.happy.BuildConfig.SELF_HOSTED_SPEECH) {
+        com.slopus.happy.ui.voice.rememberConversationSpeech(conversation, graph.openAccount, graph.isForeground) {
+            (graph.openAccount.value as? com.slopus.happy.OpenAccount.Agent)?.id == route.connectionId
+        }
+    } else null
     // A command's artwork is read and kept as the agent's other pictures are.
     ProvideLinks(links) { androidx.compose.runtime.CompositionLocalProvider(com.slopus.happy.ui.connection.LocalAgentPictures provides session.pictures) { com.slopus.happy.ui.references.ProvideBusyLinks(references, session.references) {
         ConversationScreen(
@@ -523,6 +528,8 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
             usage = usage,
             onRefreshUsage = session.usage::refresh,
             bubbleColor = settings.userMessageBubbleColor,
+            speech = speech,
+            storedDraftEmpty = { conversation.state.value.draft.isEmpty() },
             actions = remember(conversation, nav, kept) {
                 ConversationScreenActions(
                     onBack = { nav.popBackStack() },

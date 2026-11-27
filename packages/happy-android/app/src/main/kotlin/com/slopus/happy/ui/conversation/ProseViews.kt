@@ -433,12 +433,15 @@ internal class ProseReveal(private val reveal: TextReveal) {
  * drawn again. [reveal] draws streaming words in as AgentMessage's does.
  */
 @Composable
-internal fun AnswerProse(source: ProseSource, callbacks: MessageCallbacks, modifier: Modifier, reveal: TextReveal?, copies: Boolean = true) {
+internal fun AnswerProse(source: ProseSource, callbacks: MessageCallbacks, modifier: Modifier, reveal: TextReveal?, copies: Boolean = true, onRead: ((String) -> Unit)? = null) {
     val prose = rememberProse(source)
     var selecting by remember(source.key) { mutableStateOf<SelectionStart?>(null) }
     val haptics = LocalHapticFeedback.current
     // Held, it lifts over the chat on a card (iOS 8c2a92172); without a lift, its words become selectable in place.
     val lift = rememberLiftSource(source.key)
+    val readActions = if (onRead != null && reveal == null && source.text.isNotBlank()) listOf(
+        com.slopus.happy.ui.chat.CopyMenuAction(stringResource(R.string.speech_read), Ionicon.MicOutline, "speech.read") { onRead(source.text) },
+    ) else emptyList()
     Box(modifier.revealHeight(reveal).liftSource(lift)) {
         Column(
             modifier = Modifier
@@ -465,7 +468,7 @@ internal fun AnswerProse(source: ProseSource, callbacks: MessageCallbacks, modif
                             { at ->
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 if (lift != null) {
-                                    lift.lift(source.text, card = true, select = at.lifted()) { AgentSelectable(source.blocks, callbacks) }
+                                    lift.lift(source.text, actions = readActions, card = true, select = at.lifted()) { AgentSelectable(source.blocks, callbacks) }
                                 } else {
                                     selecting = at
                                 }

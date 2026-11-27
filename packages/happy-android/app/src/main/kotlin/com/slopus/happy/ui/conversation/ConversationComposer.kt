@@ -243,7 +243,7 @@ internal fun ConversationComposer(
     }
     // The field's own words and selection; text set from outside puts the cursor at its end, or where focus asks.
     // Saved, so a rotation or a return from process death keeps the caret where it was.
-    val (field, typed) = rememberHoistedTextFieldState(text, onTextChange)
+    val (field, typed) = rememberHoistedTextFieldState(text, onTextChange, persist = !com.slopus.happy.BuildConfig.SELF_HOSTED_SPEECH)
     val focus = remember { FocusRequester() }
     LaunchedEffect(field, cursor) { androidx.compose.runtime.snapshotFlow { field.selection }.collect { cursor?.selection = it } }
     val keyboard = LocalSoftwareKeyboardController.current

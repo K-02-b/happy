@@ -866,6 +866,7 @@ fun AgentHome(
     onOpenVaultItem: (surfaceId: String, itemId: String, folder: Boolean, name: String) -> Unit = { _, _, _, _ -> },
     /** Opens a team member's profile, which only a Happy Cloud server has. */
     onOpenPerson: (userId: String) -> Unit = {},
+    onSpeechSettings: () -> Unit = onSettings,
 ) {
     val agents by graph.agentConnections.accounts.collectAsStateWithLifecycle()
     val connection = agents.firstOrNull { it.id == id } ?: return
@@ -881,7 +882,7 @@ fun AgentHome(
         )
         return
     }
-    SignedInAgentHome(graph, id, agents, onOpenConversation, onCompose, onSettings, onSettingsRow, onComposeWithPicture, onOpenArtifacts, onOpenSurface, onOpenArtifact, onOpenFeed, onSignIn, onOpenTodos, onOpenPlugins, onOpenPipelines, onOpenVaultItem, onOpenPerson)
+    SignedInAgentHome(graph, id, agents, onOpenConversation, onCompose, onSettings, onSettingsRow, onComposeWithPicture, onOpenArtifacts, onOpenSurface, onOpenArtifact, onOpenFeed, onSignIn, onOpenTodos, onOpenPlugins, onOpenPipelines, onOpenVaultItem, onOpenPerson, onSpeechSettings)
 }
 
 /**
@@ -962,6 +963,7 @@ private fun SignedInAgentHome(
     onOpenPipelines: () -> Unit,
     onOpenVaultItem: (surfaceId: String, itemId: String, folder: Boolean, name: String) -> Unit,
     onOpenPerson: (userId: String) -> Unit,
+    onSpeechSettings: () -> Unit,
 ) {
     val session = remember(id) { graph.agentSessions.session(id) } ?: return
     val people by session.team.users.collectAsStateWithLifecycle()
@@ -979,9 +981,12 @@ private fun SignedInAgentHome(
     com.slopus.happy.diagnostics.TimingMark("home.current", feed.loaded && status == AgentLinkStatus.Connected && !updating)
     val add = LocalAddFlow.current
     val switchAccount = rememberHomeAccountSwitch(graph)
-    val microphone = rememberMicrophonePermission()
-    val voice = remember(graph, id, microphone) { { graph.calls.start(id) { microphone.request().granted } } }
-    if (BuildConfig.DEBUG) CallLaunchHooks(graph, voice)
+    val voice = if (BuildConfig.SELF_HOSTED_SPEECH) onSpeechSettings else {
+        val microphone = rememberMicrophonePermission()
+        val hosted = remember(graph, id, microphone) { { graph.calls.start(id) { microphone.request().granted } } }
+        if (BuildConfig.DEBUG) CallLaunchHooks(graph, hosted)
+        hosted
+    }
     val permissions by session.permissions.collectAsStateWithLifecycle()
     val canCompose = permissions.canWrite
     val canAskChief = permissions.allows(com.slopus.happy.agent.Permission.BOTS_MANAGE)
@@ -1005,7 +1010,7 @@ private fun SignedInAgentHome(
             onLeaveSurface = { session.leaveSurface(it.id) },
             onArchiveTask = if (canCompose) session::archiveTask else null,
             onSignIn = { graph.agentConnections.accounts.value.firstOrNull { it.id == id }?.server?.let(onSignIn) },
-            onVoice = voice.takeIf { canCompose },
+            onVoice = voice.takeIf { canCompose || BuildConfig.SELF_HOSTED_SPEECH },
             onOpenVaultItem = onOpenVaultItem,
             canCompose = canCompose,
             canAskChief = canAskChief,

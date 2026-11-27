@@ -126,6 +126,10 @@ internal fun NavGraphBuilder.agentSettingsPages(graph: AppGraph, nav: NavHostCon
         }
     }
     page<AgentVoiceRoute> { entry ->
+        if (com.slopus.happy.BuildConfig.SELF_HOSTED_SPEECH) {
+            com.slopus.happy.ui.voice.SpeechSettingsPage { nav.popBackStack() }
+            return@page
+        }
         val scope = rememberCoroutineScope()
         var restored by remember { mutableStateOf<RestoreResult?>(null) }
         ProvideRowReveal(entry.toRoute<AgentVoiceRoute>().reveal) {
@@ -227,8 +231,9 @@ object AgentPagesTags {
 
 /** A page under an agent connection's Settings: its bar on the page's own grey, as Settings' is. */
 @Composable
-internal fun AgentPage(title: String, onBack: () -> Unit, listModifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun AgentPage(title: String, onBack: () -> Unit, listModifier: Modifier = Modifier, avoidKeyboard: Boolean = false, content: @Composable () -> Unit) {
     Screen(
+        avoidKeyboard = avoidKeyboard,
         header = {
             AgentTopBar(
                 tag = AgentPagesTags.BAR,
