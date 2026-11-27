@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -31,6 +32,8 @@ import com.slopus.happy.ui.components.Ionicon
 import com.slopus.happy.ui.components.LocalPageActive
 import com.slopus.happy.ui.components.TrackOverlay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val DIAGNOSTICS = "settings.mathDiagnostics"
@@ -55,17 +58,23 @@ internal fun MathDiagnosticsDialog(onClose: () -> Unit) {
     if (!LocalPageActive.current) return
     val context = LocalContext.current.applicationContext
     val typesetter = LocalMathTypesetter.current
-    val enabled by MathDiagnostics.enabled.collectAsState()
+    val mode by MathDiagnostics.mode.collectAsState()
+    val scope = rememberCoroutineScope()
     val copy = rememberCopyText()
     var request by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(request, enabled) {
-        report = withContext(Dispatchers.IO) {
+    LaunchedEffect(request) {
+        withContext(Dispatchers.IO) {
+            MathDiagnostics.loadLiveRendering(context)
             if (busy) MathDiagnostics.runSelfTest(context, typesetter)
-            MathDiagnostics.summary(context)
         }
         busy = false
+    }
+    LaunchedEffect(mode, busy) {
+        if (!busy) MathDiagnostics.rendererStatus.collectLatest {
+            report = withContext(Dispatchers.IO) { MathDiagnostics.summary(context) }
+        }
     }
     AlertDialog(
         onDismissRequest = onClose,
@@ -79,8 +88,10 @@ internal fun MathDiagnosticsDialog(onClose: () -> Unit) {
                 SettingsRow(SettingsEntry(
                     id = "$DIAGNOSTICS.trial",
                     title = stringResource(R.string.math_diagnostics_trial),
-                    toggle = enabled,
-                    onToggle = if (busy) null else MathDiagnostics::tryLiveRendering,
+                    toggle = mode == MathDiagnostics.Live.On,
+                    onToggle = if (busy || mode == MathDiagnostics.Live.Pending) null else { enabled ->
+                        scope.launch(Dispatchers.IO) { MathDiagnostics.setLiveRendering(context, enabled) }
+                    },
                     toggleTag = "$DIAGNOSTICS.switch",
                     chevron = false,
                 ))

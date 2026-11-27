@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="math_diagnostics_title">公式渲染诊断</string>
-    <string name="math_diagnostics_help">自检仅离线运行内置示例，不读取聊天，也不会发送报告。每次重启应用后，聊天公式渲染默认关闭。</string>
-    <string name="math_diagnostics_trial">试用聊天公式渲染</string>
+    <string name="math_diagnostics_help">自检只在本机运行内置示例，不读取聊天，也不会发送报告。公式渲染开关会保存在本机。</string>
+    <string name="math_diagnostics_trial">聊天公式渲染</string>
     <string name="math_diagnostics_copy">复制诊断</string>
     <string name="math_diagnostics_run">运行离线自检</string>
 </resources>

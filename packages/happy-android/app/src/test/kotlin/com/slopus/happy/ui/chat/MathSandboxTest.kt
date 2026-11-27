@@ -3,6 +3,7 @@ package com.slopus.happy.ui.chat
 import com.slopus.happy.chat.markdown.MarkdownMath
 import java.util.ServiceConfigurationError
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -10,6 +11,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class MathSandboxTest {
     private val math = MarkdownMath("\\(x\\)", "x", false)
     private class Session(
@@ -93,5 +95,54 @@ class MathSandboxTest {
         assertNull(sandbox.svg(math, null, report))
         assertEquals("<svg/>", sandbox.svg(math, null, report))
         assertEquals(0, session.closes)
+    }
+
+    @Test fun unavailablePrimaryUsesOneOfflineFallbackForFurtherFormulas() = runTest {
+        var alternatives = 0
+        val session = FallbackFormulaSession(
+            primary = { throw MathSandboxFailure(MathFailure.Unsupported) },
+            fallback = { alternatives++; Session() },
+        )
+        assertTrue(session.bootstrap())
+        repeat(4) { assertEquals("<svg/>", session.svg(math)) }
+        assertEquals(1, alternatives)
+    }
+
+    @Test fun primaryDeathSwitchesButInputRejectionDoesNot() = runTest {
+        var calls = 0
+        val primary = Session(paint = { if (calls++ == 0) null else throw MathSandboxFailure(MathFailure.SandboxDied) })
+        val web = Session()
+        var alternatives = 0
+        val session = FallbackFormulaSession({ primary }, { alternatives++; web })
+        assertTrue(session.bootstrap())
+        assertNull(session.svg(math))
+        assertEquals(0, alternatives)
+        assertEquals("<svg/>", session.svg(math))
+        assertEquals(1, alternatives)
+        assertEquals(1, primary.closes)
+        session.close()
+        assertEquals(1, web.closes)
+    }
+
+    @Test fun workerDeathRetriesVisibleFormulaWithAlternateOnce() = runTest {
+        var alternative = 0
+        val dead = Session(start = { throw MathSandboxFailure(MathFailure.WorkerDied) })
+        val notes = mutableListOf<MathIncident>()
+        val sandbox = MathSandbox({ dead }, { testScheduler.currentTime }, alternateWorker = { alternative++; Session() })
+        assertEquals("<svg/>", sandbox.svg(math, null, notes::add))
+        assertEquals(listOf(MathIncident(MathStage.Bootstrap, MathFailure.WorkerDied)), notes)
+        assertEquals(1, dead.closes)
+        assertEquals("<svg/>", sandbox.svg(math, null, notes::add))
+        assertEquals(1, alternative)
+    }
+
+    @Test fun alternateWorkerDeathDoesNotLoopOrRestartWhileBackingOff() = runTest {
+        var alternative = 0
+        val dead = Session(paint = { throw MathSandboxFailure(MathFailure.WorkerDied) })
+        val sandbox = MathSandbox({ dead }, { testScheduler.currentTime }, alternateWorker = { alternative++; dead })
+        assertNull(sandbox.svg(math, null, {}))
+        assertNull(sandbox.svg(math, null, {}))
+        assertEquals(2, dead.closes)
+        assertEquals(1, alternative)
     }
 }

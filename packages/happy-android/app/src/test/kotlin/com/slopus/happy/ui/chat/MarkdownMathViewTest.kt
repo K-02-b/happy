@@ -43,7 +43,10 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class MarkdownMathViewTest {
     @get:Rule val rule = createComposeRule()
-    @After fun resetTrial() = MathDiagnostics.tryLiveRendering(false)
+    private fun setLive(enabled: Boolean) = runBlocking {
+        MathDiagnostics.setLiveRendering(ApplicationProvider.getApplicationContext(), enabled)
+    }
+    @After fun resetTrial() = MathDiagnostics.resetLiveRenderingForTest()
 
     // AndroidX's service runs only on Android. Test downstream Compose/AndroidSVG with known geometry.
     private val typesetter = MathTypesetter(MathSandbox(connect = {
@@ -61,7 +64,7 @@ class MarkdownMathViewTest {
         rule.setHappyContent(dark) { CompositionLocalProvider(LocalMathTypesetter provides renderer, content = content) }
 
     @Test fun mathInProseAndDisplayKeepsAccessibleSourceAndCode() {
-        MathDiagnostics.tryLiveRendering(true)
+        setLive(true)
         val display = "\\[\\begin{pmatrix}1 & 2 \\\\ 3 & 4\\end{pmatrix}\\]"
         val blocks = parseMarkdown("Before \\(\\frac{1}{2}\\) after.\n$display\n`\$x\$`")
         show(dark = true) { Box(Modifier.width(300.dp)) { MarkdownView(blocks) } }
@@ -77,7 +80,7 @@ class MarkdownMathViewTest {
     }
 
     @Test fun invalidFormulaAndOversizedInlineKeepSource() {
-        MathDiagnostics.tryLiveRendering(true)
+        setLive(true)
         val malformed = "\\[\\frac{1}\\]"
         val wide = "\\(" + "a+".repeat(32) + "a\\)"
         show { Box(Modifier.width(150.dp)) { MarkdownView(parseMarkdown("$malformed\n$wide")) } }
@@ -103,8 +106,27 @@ class MarkdownMathViewTest {
         }
     }
 
+    @Test fun commonLuoguDollarDelimitersPaintInNumberedChatProse() {
+        setLive(true)
+        val source = """
+            1. 行内数学：${'$'}x \cdot \sin(y)${'$'}。
+            2. 求和与分式：
+
+            ${'$'}${'$'}
+            H_n = \sum_{i = 1}^{n} \frac{1}{i}
+            ${'$'}${'$'}
+
+            ${'$'}${'$'}\begin{pmatrix} 1 & 8 & 4 \\ 7 & 9 & 2 \end{pmatrix}${'$'}${'$'}
+        """.trimIndent()
+        show { Box(Modifier.width(350.dp)) { MarkdownView(parseMarkdown(source)) } }
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithTag(MarkdownTags.MATH_INLINE, useUnmergedTree = true).fetchSemanticsNodes().size == 1 &&
+                rule.onAllNodesWithTag(MarkdownTags.MATH_DISPLAY).fetchSemanticsNodes().size == 2
+        }
+    }
+
     @Test fun exactFourFormulaStructureStartsSafeAndCanBeRetried() {
-        MathDiagnostics.tryLiveRendering(false)
+        setLive(false)
         val blocks = parseMarkdown(MathDiagnostics.sample)
         show {
             Box(Modifier.width(350.dp)) {
@@ -118,18 +140,19 @@ class MarkdownMathViewTest {
         rule.onNodeWithText("Inline: \$\\binom{3}{2}=3\$.", substring = true, useUnmergedTree = true).assertExists()
         rule.onNodeWithText("\\[\n\\frac{3\\times 2}{2}-1=2\n\\]").assertExists()
         rule.onNodeWithTag(MarkdownTags.MATH_DISPLAY).assertDoesNotExist()
-        rule.runOnIdle { MathDiagnostics.tryLiveRendering(true) }
+        rule.runOnIdle { setLive(true) }
         rule.waitUntil(10_000) {
             rule.onAllNodesWithTag(MarkdownTags.MATH_INLINE, useUnmergedTree = true).fetchSemanticsNodes().size == 2 &&
                 rule.onAllNodesWithTag(MarkdownTags.MATH_DISPLAY).fetchSemanticsNodes().size == 2
         }
-        rule.runOnIdle { MathDiagnostics.tryLiveRendering(false) }
+        rule.runOnIdle { setLive(false) }
         rule.onNodeWithText("Inline: \$\\binom{3}{2}=3\$.", substring = true, useUnmergedTree = true).assertExists()
         rule.onNodeWithTag(MarkdownTags.MATH_DISPLAY).assertDoesNotExist()
     }
 
     @Test fun diagnosticDialogRunsWithoutEnablingChatAndOffersCopy() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        setLive(false)
         show { MathDiagnosticsDialog {} }
         val copy = rule.onNodeWithTag("settings.mathDiagnostics.copy")
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("settings.mathDiagnostics.report").fetchSemanticsNodes().size == 1 }
@@ -139,11 +162,11 @@ class MarkdownMathViewTest {
         copy.assertIsDisplayed().performClick()
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         rule.waitUntil(10_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.contains("Offline self-test: 4/4") == true }
-        assertEquals(false, MathDiagnostics.enabled.value)
+        assertEquals(MathDiagnostics.Live.Off, MathDiagnostics.mode.value)
     }
 
     @Test fun sandboxDeathLeavesPlainSourceInCompose() {
-        MathDiagnostics.tryLiveRendering(true)
+        setLive(true)
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dead = MathTypesetter(MathSandbox(connect = { throw MathSandboxFailure(MathFailure.WorkerDied) }, elapsedMillis = { 0L }))
         val source = "\\[x^2\\]"
@@ -151,5 +174,17 @@ class MarkdownMathViewTest {
         rule.waitUntil(10_000) { "Connect/WorkerDied" in MathDiagnostics.summary(context) }
         rule.onNodeWithText(source).assertExists()
         rule.onNodeWithTag(MarkdownTags.MATH_DISPLAY).assertDoesNotExist()
+    }
+
+    @Test fun firstStartRendersAndManualOptOutSurvivesReload() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        MathDiagnostics.resetLiveRenderingForTest()
+        MathDiagnostics.loadLiveRendering(context)
+        assertEquals(MathDiagnostics.Live.On, MathDiagnostics.mode.value)
+        MathDiagnostics.setLiveRendering(context, false)
+        MathDiagnostics.resetLiveRenderingForTest()
+        MathDiagnostics.loadLiveRendering(context)
+        assertEquals(MathDiagnostics.Live.Off, MathDiagnostics.mode.value)
+        assertEquals(MathDiagnostics.Live.Recovery, MathDiagnostics.chooseLive(true, recover = true))
     }
 }

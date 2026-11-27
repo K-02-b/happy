@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="math_diagnostics_title">Diagnostyka wyświetlania wzorów</string>
-    <string name="math_diagnostics_help">Test używa wbudowanych przykładów i działa bez internetu. Nie odczytuje czatów ani nie wysyła raportu. Po ponownym uruchomieniu aplikacji wyświetlanie wzorów w czacie jest wyłączone.</string>
+    <string name="math_diagnostics_help">Test używa wbudowanych przykładów i działa bez internetu. Nie odczytuje czatów ani nie wysyła raportu. Ustawienie jest zapisywane na tym urządzeniu.</string>
     <string name="math_diagnostics_trial">Wypróbuj wzory w czacie</string>
     <string name="math_diagnostics_copy">Kopiuj raport</string>
     <string name="math_diagnostics_run">Uruchom test offline</string>

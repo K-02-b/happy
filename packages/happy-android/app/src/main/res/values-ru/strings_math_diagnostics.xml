@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="math_diagnostics_title">Диагностика формул</string>
-    <string name="math_diagnostics_help">Проверка использует встроенные примеры без интернета. Она не читает чаты и не отправляет отчёт. При перезапуске приложения отображение формул в чатах отключается.</string>
+    <string name="math_diagnostics_help">Проверка использует встроенные примеры без интернета. Она не читает чаты и не отправляет отчёт. Настройка сохраняется на этом устройстве.</string>
     <string name="math_diagnostics_trial">Попробовать отображение формул</string>
     <string name="math_diagnostics_copy">Копировать отчёт</string>
     <string name="math_diagnostics_run">Запустить проверку офлайн</string>

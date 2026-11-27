@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="math_diagnostics_title">Diagnostica delle formule</string>
-    <string name="math_diagnostics_help">Il test usa esempi integrati offline. Non legge le chat e non invia rapporti. La visualizzazione delle formule viene disattivata a ogni riavvio dell’app.</string>
+    <string name="math_diagnostics_help">Il test usa esempi integrati offline. Non legge le chat e non invia rapporti. La preferenza viene salvata su questo dispositivo.</string>
     <string name="math_diagnostics_trial">Prova le formule in chat</string>
     <string name="math_diagnostics_copy">Copia diagnosi</string>
     <string name="math_diagnostics_run">Esegui test offline</string>

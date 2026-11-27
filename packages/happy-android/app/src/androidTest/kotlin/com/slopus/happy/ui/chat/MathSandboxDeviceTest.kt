@@ -1,6 +1,9 @@
 package com.slopus.happy.ui.chat
 
 import android.graphics.Color
+import android.os.Build
+import android.os.SystemClock
+import android.webkit.WebView
 import androidx.javascriptengine.JavaScriptSandbox
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -20,7 +23,19 @@ class MathSandboxDeviceTest {
     @Test fun bundledMathRunsInAndroidSandboxAndPaintsAllFourExamples() = runBlocking {
         assumeTrue("No system JavaScriptSandbox provider", JavaScriptSandbox.isSupported())
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val renderer = MathTypesetter.forContext(context)
+        verifyFour(MathTypesetter.forContext(context))
+    }
+
+    @Test fun bundledMathAlsoPaintsThroughAForcedOfflineWebView() = runBlocking {
+        assumeTrue("No separately configured system WebView", Build.VERSION.SDK_INT >= 28 && WebView.getCurrentWebViewPackage() != null)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        verifyFour(MathTypesetter(MathSandbox(
+            connect = { MathWorkerSession.connect(context, forceWebView = true) },
+            elapsedMillis = SystemClock::elapsedRealtime,
+        )), MathBackend.WebView)
+    }
+
+    private suspend fun verifyFour(renderer: MathTypesetter, backend: MathBackend? = null) {
         val math = parseMarkdown(MathDiagnostics.sample).flatMap { block ->
             when (block) {
                 is MarkdownBlock.NumberedList -> block.items.flatMap { row -> row.spans.mapNotNull { it.math } }
@@ -34,6 +49,7 @@ class MathSandboxDeviceTest {
                 val failures = mutableListOf<MathIncident>()
                 val image = renderer.render(formula, Color.GREEN, report = failures::add)
                 assertNotNull("Sandbox/paint failure: $failures", image)
+                if (backend != null) assertEquals(backend, image?.backend)
                 val bitmap = checkNotNull(image).bitmap
                 assertTrue((0 until bitmap.width).any { x -> (0 until bitmap.height).any { y -> bitmap.getPixel(x, y) == Color.GREEN } })
             }

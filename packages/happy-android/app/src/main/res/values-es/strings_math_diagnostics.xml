@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="math_diagnostics_title">Diagnóstico de fórmulas</string>
-    <string name="math_diagnostics_help">La prueba utiliza ejemplos integrados sin conexión. No lee tus chats ni envía informes. La visualización de fórmulas se desactiva cada vez que se reinicia la aplicación.</string>
+    <string name="math_diagnostics_help">La prueba utiliza ejemplos integrados sin conexión. No lee tus chats ni envía informes. La preferencia se guarda en este dispositivo.</string>
     <string name="math_diagnostics_trial">Probar fórmulas en el chat</string>
     <string name="math_diagnostics_copy">Copiar diagnóstico</string>
     <string name="math_diagnostics_run">Ejecutar prueba sin conexión</string>

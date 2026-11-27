@@ -13,6 +13,11 @@ import java.util.Locale
 import kotlin.math.ceil
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Math only: no I/O, user-defined macros, dynamic content or externally named resources. */
 internal class MathTypesetter(private val sandbox: MathSandbox) {
@@ -25,21 +30,46 @@ internal class MathTypesetter(private val sandbox: MathSandbox) {
         fun forContext(context: Context): MathTypesetter = MathTypesetter(MathSandbox(
             connect = { MathWorkerSession.connect(context.applicationContext) },
             elapsedMillis = SystemClock::elapsedRealtime,
+            alternateWorker = { MathWorkerSession.connect(context.applicationContext, forceWebView = true) },
         ))
     }
-    suspend fun close() = sandbox.close()
     private val renderLock = Mutex()
+    private val idleScope = CoroutineScope(Dispatchers.Default)
+    private var idle: Job? = null
     private data class Key(val latex: String, val display: Boolean, val ink: Int)
     private val cache = object : LruCache<Key, Image>(CACHE_BYTES) {
         override fun sizeOf(key: Key, value: Image) = value.bitmap.allocationByteCount
     }
-    internal data class Image(val bitmap: Bitmap, val widthEm: Float, val heightEm: Float)
+    internal data class Image(val bitmap: Bitmap, val widthEm: Float, val heightEm: Float, val backend: MathBackend?)
+    private val invalid = LruCache<Key, Boolean>(64)
 
-    suspend fun render(math: MarkdownMath, ink: Int, onStage: ((MathStage) -> Unit)? = null, report: (MathIncident) -> Unit = {}): Image? = renderLock.withLock {
+    suspend fun close() = renderLock.withLock {
+        idle?.cancel()
+        idle = null
+        sandbox.close()
+    }
+
+    suspend fun render(math: MarkdownMath, ink: Int, onStage: ((MathStage) -> Unit)? = null, fresh: Boolean = false, report: (MathIncident) -> Unit = {}): Image? = renderLock.withLock {
         val key = Key(math.latex, math.display, ink)
-        if (onStage == null) cache.get(key)?.let { return@withLock it }
+        if (!fresh) {
+            cache.get(key)?.let { return@withLock it }
+            if (invalid.get(key) == true) return@withLock null
+        }
         if (!allowed(math.latex)) return@withLock null
-        val xml = sandbox.svg(math, onStage, report) ?: return@withLock null
+        var failed = false
+        idle?.cancel()
+        val xml = try {
+            sandbox.svg(math, onStage) { failed = true; report(it) }
+        } finally {
+            idle = idleScope.launch {
+                delay(45_000)
+                renderLock.withLock { sandbox.close() }
+            }
+        }
+        if (xml == null) {
+            if (!failed) invalid.put(key, true)
+            return@withLock null
+        }
         val image = paintMath(
             xml,
             parseSvg = { SVG.getFromString(it) },
@@ -64,7 +94,7 @@ internal class MathTypesetter(private val sandbox: MathSandbox) {
         svg.renderToCanvas(Canvas(bitmap), RenderOptions.create()
             .viewPort(0f, 0f, widthEm * scale, heightEm * scale)
             .css("svg { color: $ink; fill: $ink; }"))
-        return Image(bitmap, widthEm, heightEm)
+        return Image(bitmap, widthEm, heightEm, sandbox.backend)
     }
 
     private val words = Regex("""[a-zA-Z]+""")

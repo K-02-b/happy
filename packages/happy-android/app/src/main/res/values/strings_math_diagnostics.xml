@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="math_diagnostics_title">Math rendering diagnostics</string>
-    <string name="math_diagnostics_help">This test uses built-in examples offline. It does not read your chats or send a report. Live rendering starts off each time the app restarts.</string>
+    <string name="math_diagnostics_help">This test uses built-in examples offline. It does not read your chats or send a report. Your rendering preference is saved on this device.</string>
     <string name="math_diagnostics_trial">Try live math rendering</string>
     <string name="math_diagnostics_copy">Copy diagnostics</string>
     <string name="math_diagnostics_run">Run offline test</string>

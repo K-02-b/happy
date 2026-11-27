@@ -12,6 +12,8 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.RemoteException
+import android.os.Build
+import android.webkit.WebView
 import com.slopus.happy.chat.markdown.MAX_MATH_SOURCE
 import com.slopus.happy.chat.markdown.MarkdownMath
 import java.util.concurrent.atomic.AtomicBoolean
@@ -33,6 +35,8 @@ private const val LATEX = "latex"
 private const val DISPLAY = "display"
 private const val SVG = "svg"
 private const val FAILURE = "failure"
+private const val BACKEND = "backend"
+private const val FORCE_WEB_VIEW = "force_web_view"
 
 /** Keep provider callbacks as well as V8 off the chat process. This bound service is not exported. */
 class MathWorkerService : Service() {
@@ -46,6 +50,7 @@ class MathWorkerService : Service() {
         val request = message.what
         val latex = if (request == RENDER) message.data.getString(LATEX) else null
         val display = request == RENDER && message.data.getBoolean(DISPLAY)
+        val forceWebView = request == BOOT && message.data.getBoolean(FORCE_WEB_VIEW)
         if (request != BOOT && (request != RENDER || latex == null || latex.length !in 1..MAX_MATH_SOURCE)) return@Handler true
         scope.launch {
             val response = lock.withLock {
@@ -54,7 +59,10 @@ class MathWorkerService : Service() {
                 val output = if (request == BOOT) {
                     mathBoundary(MathStage.Bootstrap, report) {
                         if (engine != null) return@mathBoundary "ready"
-                        val opened = AndroidFormulaSession.connect(applicationContext)
+                        val opened = if (forceWebView) OfflineMathWebView(applicationContext) else FallbackFormulaSession(
+                            primary = { AndroidFormulaSession.connect(applicationContext) },
+                            fallback = { OfflineMathWebView(applicationContext) },
+                        )
                         var ready = false
                         try {
                             ready = opened.bootstrap()
@@ -74,6 +82,7 @@ class MathWorkerService : Service() {
                 Bundle().apply {
                     output?.let { putString(SVG, it) }
                     failure?.let { putString(FAILURE, it.name) }
+                    engine?.backend?.let { putString(BACKEND, it.name) }
                 }
             }
             try {
@@ -84,6 +93,16 @@ class MathWorkerService : Service() {
         }
         true
     })
+
+    override fun onCreate() {
+        super.onCreate()
+        if (Build.VERSION.SDK_INT >= 28 && !OfflineMathWebView.hasSeparateDirectory) {
+            OfflineMathWebView.hasSeparateDirectory = mathBoundary(MathStage.Bootstrap, {}) {
+                WebView.setDataDirectorySuffix("happy_math_worker")
+                true
+            } == true
+        }
+    }
 
     override fun onBind(intent: Intent): IBinder = endpoint.binder
     override fun onDestroy() {
@@ -97,10 +116,13 @@ class MathWorkerService : Service() {
         }
         super.onDestroy()
     }
+
 }
 
 /** One request is in flight. Android reports a dead worker as a recoverable sandbox failure. */
-internal class MathWorkerSession private constructor(private val context: Context) : FormulaSession, ServiceConnection {
+internal class MathWorkerSession private constructor(private val context: Context, private val forceWebView: Boolean) : FormulaSession, ServiceConnection {
+    override var backend: MathBackend? = null
+        private set
     private val bound = AtomicBoolean(false)
     private val disconnected = AtomicBoolean(false)
     private val connection = CompletableDeferred<Messenger>()
@@ -125,7 +147,7 @@ internal class MathWorkerSession private constructor(private val context: Contex
         current?.response?.completeExceptionally(MathSandboxFailure(MathFailure.WorkerDied))
     }
 
-    override suspend fun bootstrap(): Boolean = request(BOOT) == "ready"
+    override suspend fun bootstrap(): Boolean = request(BOOT, Bundle().apply { putBoolean(FORCE_WEB_VIEW, forceWebView) }) == "ready"
     override suspend fun svg(math: MarkdownMath): String? = request(RENDER, Bundle().apply {
         putString(LATEX, math.latex)
         putBoolean(DISPLAY, math.display)
@@ -143,6 +165,7 @@ internal class MathWorkerSession private constructor(private val context: Contex
                 throw MathSandboxFailure(MathFailure.WorkerDied)
             }
             val response = request.response.await()
+            backend = MathBackend.entries.firstOrNull { it.name == response.getString(BACKEND) }
             response.getString(FAILURE)?.let { value ->
                 throw MathSandboxFailure(MathFailure.entries.firstOrNull { it.name == value } ?: MathFailure.Exception)
             }
@@ -158,8 +181,8 @@ internal class MathWorkerSession private constructor(private val context: Contex
     }
 
     companion object {
-        suspend fun connect(context: Context): FormulaSession {
-            val worker = MathWorkerSession(context)
+        suspend fun connect(context: Context, forceWebView: Boolean = false): FormulaSession {
+            val worker = MathWorkerSession(context, forceWebView)
             if (!context.bindService(Intent(context, MathWorkerService::class.java), worker, Context.BIND_AUTO_CREATE)) {
                 throw MathSandboxFailure(MathFailure.Unsupported)
             }

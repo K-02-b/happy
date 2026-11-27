@@ -4,7 +4,7 @@ import java.util.ServiceConfigurationError
 import kotlin.coroutines.cancellation.CancellationException
 
 internal enum class MathStage { Init, Connect, Bootstrap, Layout, Svg, Paint }
-internal enum class MathFailure { Exception, Linkage, Service, Stack, Unsupported, WorkerDied, SandboxDied, MemoryLimit, Timeout, OutputLimit, Backoff }
+internal enum class MathFailure { Exception, Linkage, Service, Stack, Unsupported, WorkerDied, SandboxDied, ProviderFailure, MemoryLimit, Timeout, OutputLimit, Backoff }
 internal data class MathIncident(val stage: MathStage, val failure: MathFailure, val frame: MathFrame? = null)
 internal class MathSandboxFailure(val failure: MathFailure) : RuntimeException()
 

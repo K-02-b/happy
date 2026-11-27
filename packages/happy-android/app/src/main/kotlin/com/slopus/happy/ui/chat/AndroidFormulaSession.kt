@@ -24,20 +24,9 @@ internal class AndroidFormulaSession private constructor(
     private val sandbox: JavaScriptSandbox,
     private val isolate: JavaScriptIsolate,
 ) : FormulaSession {
+    override val backend get() = MathBackend.Sandbox
     override suspend fun bootstrap(): Boolean {
-        val script = context.assets.open("mathjax/mathjax-es5.gz.bin").use { input ->
-            GZIPInputStream(input).use { zipped ->
-                val bounded = ByteArray(MAX_BUNDLE_BYTES + 1)
-                var size = 0
-                while (size < bounded.size) {
-                    val n = zipped.read(bounded, size, bounded.size - size)
-                    if (n < 0) break
-                    size += n
-                }
-                check(size <= MAX_BUNDLE_BYTES)
-                String(bounded, 0, size, Charsets.UTF_8)
-            }
-        }
+        val script = String(readMathBundle(context), Charsets.UTF_8)
         return call { isolate.evaluateJavaScriptAsync(script + "\n;typeof globalThis.typesetMath;").awaitSandbox() } == "function"
     }
 
@@ -51,7 +40,6 @@ internal class AndroidFormulaSession private constructor(
     override fun close() = sandbox.close()
 
     companion object {
-        private const val MAX_BUNDLE_BYTES = 2 * 1024 * 1024
         private const val MAX_HEAP_BYTES = 32L * 1024 * 1024
 
         private val binding = AtomicBoolean(false)
@@ -103,6 +91,22 @@ internal class AndroidFormulaSession private constructor(
         } catch (_: EvaluationResultSizeLimitExceededException) {
             throw MathSandboxFailure(MathFailure.OutputLimit)
         }
+    }
+}
+
+/** Versioned APK asset, never a URL or user-supplied bytes. Bound decompression in either engine. */
+internal fun readMathBundle(context: Context): ByteArray = context.assets.open("mathjax/mathjax-es5.gz.bin").use { input ->
+    GZIPInputStream(input).use { zipped ->
+        val limit = 2 * 1024 * 1024
+        val bytes = ByteArray(limit + 1)
+        var size = 0
+        while (size < bytes.size) {
+            val n = zipped.read(bytes, size, bytes.size - size)
+            if (n < 0) break
+            size += n
+        }
+        check(size in 1..limit)
+        bytes.copyOf(size)
     }
 }
 

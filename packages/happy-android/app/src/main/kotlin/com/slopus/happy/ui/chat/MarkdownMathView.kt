@@ -34,6 +34,7 @@ import com.slopus.happy.chat.markdown.MAX_MATH_PER_LINE
 import com.slopus.happy.chat.markdown.MarkdownMath
 import com.slopus.happy.ui.theme.HappyTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
@@ -43,16 +44,26 @@ internal val LocalMathTypesetter = staticCompositionLocalOf<MathTypesetter?> { n
 @Composable
 internal fun rememberMath(formulas: List<MarkdownMath>, color: Color): Map<MarkdownMath, MathTypesetter.Image> {
     if (formulas.isEmpty()) return emptyMap()
-    if (MathDiagnostics.dev && !MathDiagnostics.enabled.collectAsState().value) return emptyMap()
     val context = LocalContext.current.applicationContext
+    if (MathDiagnostics.dev) {
+        val mode by MathDiagnostics.mode.collectAsState()
+        if (mode == MathDiagnostics.Live.Pending) LaunchedEffect(context) {
+            withContext(Dispatchers.IO) { MathDiagnostics.loadLiveRendering(context) }
+        }
+        if (mode != MathDiagnostics.Live.On) return emptyMap()
+    }
     val typesetter = LocalMathTypesetter.current
     var measured by remember(formulas, context, color, typesetter) { mutableStateOf(emptyMap<MarkdownMath, MathTypesetter.Image>()) }
     LaunchedEffect(formulas, context, color, typesetter) {
+        // Let rapid streaming edits settle before allocating a provider session for this paragraph.
+        delay(100)
         measured = withContext(Dispatchers.Default) {
             buildMap {
                 for (math in formulas.distinct().take(MAX_MATH_PER_LINE)) {
                     ensureActive()
-                    (typesetter ?: MathTypesetter.shared(context)).render(math, color.toArgb()) { MathDiagnostics.record(context, it) }?.let { put(math, it) }
+                    val renderer = typesetter ?: MathTypesetter.shared(context)
+                    renderer.render(math, color.toArgb(), onStage = MathDiagnostics::working) { MathDiagnostics.record(context, it) }
+                        ?.let { put(math, it); MathDiagnostics.rendered(it.backend) } ?: MathDiagnostics.sourceIfPending()
                 }
             }
         }
