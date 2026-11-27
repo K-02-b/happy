@@ -187,4 +187,13 @@ class MarkdownMathViewTest {
         assertEquals(MathDiagnostics.Live.Off, MathDiagnostics.mode.value)
         assertEquals(MathDiagnostics.Live.Recovery, MathDiagnostics.chooseLive(true, recover = true))
     }
+
+    @Test fun previousBuildRecoveryDoesNotDisableMathInThisBuild() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = context.getSharedPreferences("math_render_preference", Context.MODE_PRIVATE)
+        settings.edit().putBoolean("recovery", true).putBoolean("recovery_0", true).putLong("run_at_0", 1L).commit()
+        MathDiagnostics.resetLiveRenderingForTest()
+        MathDiagnostics.loadLiveRendering(context)
+        assertEquals(MathDiagnostics.Live.On, MathDiagnostics.mode.value)
+    }
 }

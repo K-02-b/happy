@@ -25,7 +25,7 @@ internal object MathDiagnostics {
     private val preferenceLock = Mutex()
     private const val PREFERENCE = "enabled"
     private val runMarker get() = "run_at_${BuildConfig.VERSION_CODE}"
-    private const val RECOVERY = "recovery"
+    private val recoveryMarker get() = "recovery_${BuildConfig.VERSION_CODE}"
     private fun preference(context: Context) = context.getSharedPreferences("math_render_preference", Context.MODE_PRIVATE)
 
     /** This reads and writes only our own preference on a worker. The image path waits while it loads. */
@@ -33,15 +33,15 @@ internal object MathDiagnostics {
         if (live.value != Live.Pending) return@withLock
         val settings = preference(context)
         val startedAt = settings.getLong(runMarker, 0)
-        val recover = settings.getBoolean(RECOVERY, false) || (startedAt > 0 &&
+        val recover = settings.getBoolean(recoveryMarker, false) || (startedAt > 0 &&
             previousExit(context, since = startedAt) in setOf(Exit.JavaCrash, Exit.NativeCrash, Exit.LowMemory, Exit.Unresponsive))
         val chosen = chooseLive(settings.getBoolean(PREFERENCE, true), recover)
-        settings.edit().putLong(runMarker, System.currentTimeMillis()).putBoolean(RECOVERY, chosen == Live.Recovery).apply()
+        settings.edit().putLong(runMarker, System.currentTimeMillis()).putBoolean(recoveryMarker, chosen == Live.Recovery).apply()
         live.value = chosen
     }
 
     suspend fun setLiveRendering(context: Context, enabled: Boolean) = preferenceLock.withLock {
-        preference(context).edit().putBoolean(PREFERENCE, enabled).remove(RECOVERY).apply()
+        preference(context).edit().putBoolean(PREFERENCE, enabled).remove(recoveryMarker).apply()
         live.value = if (enabled) Live.On else Live.Off
     }
 
@@ -113,7 +113,9 @@ internal object MathDiagnostics {
                     ApplicationExitInfo.REASON_CRASH -> Exit.JavaCrash
                     ApplicationExitInfo.REASON_CRASH_NATIVE -> Exit.NativeCrash
                     ApplicationExitInfo.REASON_ANR -> Exit.Unresponsive
-                    ApplicationExitInfo.REASON_LOW_MEMORY -> Exit.LowMemory
+                    ApplicationExitInfo.REASON_LOW_MEMORY -> Exit.LowMemory.takeIf {
+                        info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+                    }
                     ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> Exit.InitFailure
                     ApplicationExitInfo.REASON_SIGNALED -> Exit.Signal
                     else -> null // Updates, force stops and other administrative exits are not failures.
